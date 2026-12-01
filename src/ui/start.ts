@@ -1,4 +1,6 @@
+import { sfx } from '../audio/sfx'
 import { t } from '../i18n'
+import { ICONS } from './hud'
 
 export interface StartCallbacks {
   onStart(): void
@@ -6,6 +8,7 @@ export interface StartCallbacks {
   onNew(): void
   onRecords(): void
   onCodex(): void
+  onGuide(): void
   onLegacyStart(): void
   onToggleLang(): void
 }
@@ -15,6 +18,7 @@ export class StartPanel {
   readonly root: HTMLDivElement
   private readonly callbacks: StartCallbacks
   private readonly langBtn: HTMLButtonElement
+  private readonly soundBtn: HTMLButtonElement
   private readonly titleEl: HTMLHeadingElement
   private readonly kickerEl: HTMLDivElement
   private readonly subEl: HTMLParagraphElement
@@ -22,6 +26,7 @@ export class StartPanel {
   private readonly newBtn: HTMLButtonElement
   private readonly recordsBtn: HTMLButtonElement
   private readonly codexBtn: HTMLButtonElement
+  private readonly guideBtn: HTMLButtonElement
   private readonly legacyEl: HTMLDivElement
   private readonly legacyTitleEl: HTMLDivElement
   private readonly legacyBody: HTMLDivElement
@@ -57,6 +62,15 @@ export class StartPanel {
     this.langBtn.className = 'start-lang'
     this.langBtn.addEventListener('click', () => this.callbacks.onToggleLang())
 
+    this.soundBtn = document.createElement('button')
+    this.soundBtn.type = 'button'
+    this.soundBtn.className = 'start-lang start-lang--icon start-sound'
+    this.soundBtn.addEventListener('click', () => {
+      sfx.setMuted(!sfx.isMuted)
+      sfx.ui()
+      this.render()
+    })
+
     const body = document.createElement('div')
     body.className = 'start-body'
 
@@ -88,7 +102,11 @@ export class StartPanel {
     this.codexBtn.type = 'button'
     this.codexBtn.className = 'start-btn'
     this.codexBtn.addEventListener('click', () => this.callbacks.onCodex())
-    actions.append(this.primaryBtn, this.newBtn, this.recordsBtn, this.codexBtn)
+    this.guideBtn = document.createElement('button')
+    this.guideBtn.type = 'button'
+    this.guideBtn.className = 'start-btn'
+    this.guideBtn.addEventListener('click', () => this.callbacks.onGuide())
+    actions.append(this.primaryBtn, this.newBtn, this.recordsBtn, this.codexBtn, this.guideBtn)
 
     // 旧版存档提示
     this.legacyEl = document.createElement('div')
@@ -117,7 +135,7 @@ export class StartPanel {
     this.legacyStartEl = legacyStart
 
     body.append(this.kickerEl, this.titleEl, this.subEl, actions, this.legacyEl)
-    this.root.append(this.langBtn, body)
+    this.root.append(this.soundBtn, this.langBtn, body)
 
     // 新游戏确认
     this.confirmEl = document.createElement('div')
@@ -162,6 +180,10 @@ export class StartPanel {
   render(): void {
     const dict = t()
     this.langBtn.textContent = dict.langLabel
+    this.soundBtn.innerHTML = sfx.isMuted ? ICONS.mute : ICONS.sound
+    this.soundBtn.title = dict.sound
+    this.soundBtn.setAttribute('aria-label', dict.sound)
+    this.soundBtn.classList.toggle('start-lang--muted', sfx.isMuted)
     this.kickerEl.textContent = dict.startKicker
     this.titleEl.textContent = dict.startTitle
     this.subEl.textContent = dict.startSubtitle
@@ -172,6 +194,7 @@ export class StartPanel {
     this.newBtn.style.display = this.hasRun ? 'inline-flex' : 'none'
     this.recordsBtn.textContent = dict.records
     this.codexBtn.textContent = dict.codex
+    this.guideBtn.textContent = dict.guide
     this.legacyTitleEl.textContent = dict.legacyTitle
     this.legacyBody.textContent = dict.legacyBody
     this.legacyOkEl.textContent = dict.legacyOk

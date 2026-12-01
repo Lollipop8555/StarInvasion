@@ -325,7 +325,7 @@ describe('管线规则', () => {
     expect(second!.batchAB).toBe(5)
   })
 
-  it('两颗星球之间只有一条走廊，反向拖拽是开一条反向输送', () => {
+  it('两颗星球之间只有一条管线，反拖会直接转向', () => {
     const battle = makeBattle()
     const home = battle.planets[battle.homePlanetId]!
     const other = battle.planets.find((p) => p.id !== home.id)!
@@ -336,8 +336,8 @@ describe('管线规则', () => {
 
     expect(back.id).toBe(lane.id)
     expect(battle.lanes.filter((l) => l.alive)).toHaveLength(1)
-    // 两个方向各有一条输送，共用同一条走廊
-    expect(lane.ownerAB).toBe(OWNER.player)
+    // 反拖后只保留 B → A 一个方向，不再同时双向出兵
+    expect(lane.ownerAB).toBeNull()
     expect(lane.ownerBA).toBe(OWNER.player)
     expect(lane.batchAB).toBe(1)
     expect(lane.batchBA).toBe(3)

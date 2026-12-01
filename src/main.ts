@@ -14,9 +14,10 @@ const config: Phaser.Types.Core.GameConfig = {
   height: Math.round(window.innerHeight * dpr),
   backgroundColor: '#000000',
   scale: {
-    // 内部按设备像素渲染，再由 FIT 缩放到窗口，避免高分屏发虚
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
+    // 内部按设备像素渲染，画布再用 CSS 缩回窗口尺寸；不使用 FIT，避免旋转后被拉伸
+    mode: Phaser.Scale.NONE,
+    autoCenter: Phaser.Scale.NO_CENTER,
+    zoom: 1 / dpr,
   },
   render: {
     antialias: true,
@@ -25,14 +26,34 @@ const config: Phaser.Types.Core.GameConfig = {
 }
 
 const game = new Phaser.Game(config)
+game.canvas.style.width = `${window.innerWidth}px`
+game.canvas.style.height = `${window.innerHeight}px`
 
 // 窗口尺寸变化时同步内部渲染尺寸，保持铺满且不发虚
-window.addEventListener('resize', () => {
-  const scale = renderScale()
-  game.scale.resize(
-    Math.round(window.innerWidth * scale),
-    Math.round(window.innerHeight * scale),
-  )
+let resizeFrame = 0
+const syncScale = (): void => {
+  if (resizeFrame) cancelAnimationFrame(resizeFrame)
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0
+    const scale = renderScale()
+    const canvas = game.canvas
+    if (!canvas) return
+
+    if (Math.abs(game.scale.zoom - 1 / scale) > 0.001) {
+      game.scale.setZoom(1 / scale)
+    }
+    game.scale.resize(
+      Math.round(window.innerWidth * scale),
+      Math.round(window.innerHeight * scale),
+    )
+    canvas.style.width = `${window.innerWidth}px`
+    canvas.style.height = `${window.innerHeight}px`
+  })
+}
+
+window.addEventListener('resize', syncScale)
+window.addEventListener('orientationchange', () => {
+  window.setTimeout(syncScale, 120)
 })
 
 // 开发期把实例挂到全局，方便在控制台/自动化里检查场景与纹理。

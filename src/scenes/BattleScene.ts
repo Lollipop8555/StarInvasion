@@ -239,11 +239,6 @@ export class BattleScene extends Phaser.Scene {
           sfx.ui()
           this.syncControls()
         },
-        onMute: () => {
-          sfx.setMuted(!sfx.isMuted)
-          sfx.ui()
-          this.syncControls()
-        },
       }, { battleMode: this.galaxyMode })
       this.minimap = new Minimap(uiRoot, (x, y) => this.cameras.main.centerOn(x, y))
       if (this.galaxyMode) this.minimap.setVisible(false)
@@ -350,7 +345,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private syncControls(): void {
-    this.hud?.setControls({ speed: this.speed, paused: this.paused, muted: sfx.isMuted })
+    this.hud?.setControls({ speed: this.speed, paused: this.paused })
   }
 
   private finishBattle(): void {
@@ -527,19 +522,10 @@ export class BattleScene extends Phaser.Scene {
       if (planet.owner === OWNER.player) mine += garrisonCount(planet)
       else if (planet.owner === OWNER.enemy) theirs += garrisonCount(planet)
     }
-    let playerShips = 0
-    let enemyShips = 0
-    for (const zone of this.battle.zones) {
-      playerShips += zone.occupancy[0]
-      enemyShips += zone.occupancy[1]
-    }
     this.hud.update({
       level: this.levelNumber,
       playerGarrison: mine,
       enemyGarrison: theirs,
-      playerShips,
-      enemyShips,
-      cap: this.battle.cap,
       status: this.battle.status,
     })
   }

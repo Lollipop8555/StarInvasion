@@ -4,6 +4,7 @@ import { archiveRun } from '../game/records'
 import { toggleLang } from '../i18n'
 import { clearRun, hasLegacyRun, loadRun } from '../store'
 import { CodexPanel } from '../ui/codex'
+import { GuidePanel } from '../ui/guide'
 import { RecordsPanel } from '../ui/records'
 import { StartPanel } from '../ui/start'
 import { COLORS } from '../view/palette'
@@ -15,6 +16,7 @@ export class StartScene extends Phaser.Scene {
   private panel: StartPanel | null = null
   private recordsPanel: RecordsPanel | null = null
   private codexPanel: CodexPanel | null = null
+  private guidePanel: GuidePanel | null = null
   private stars: Star[] = []
   private starGfx: Phaser.GameObjects.Graphics | null = null
   private starting = false
@@ -47,6 +49,7 @@ export class StartScene extends Phaser.Scene {
           onNew: () => this.startNewRun(run),
           onRecords: () => this.openRecords(),
           onCodex: () => this.openCodex(),
+          onGuide: () => this.openGuide(),
           onLegacyStart: () => {
             clearRun()
             this.scene.start('Shop')
@@ -61,6 +64,8 @@ export class StartScene extends Phaser.Scene {
     }
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.guidePanel?.destroy()
+      this.guidePanel = null
       this.codexPanel?.destroy()
       this.codexPanel = null
       this.recordsPanel?.destroy()
@@ -102,6 +107,18 @@ export class StartScene extends Phaser.Scene {
       onClose: () => {
         this.codexPanel?.destroy()
         this.codexPanel = null
+      },
+    })
+  }
+
+  private openGuide(): void {
+    if (this.guidePanel) return
+    const uiRoot = document.getElementById('ui')
+    if (!uiRoot) return
+    this.guidePanel = new GuidePanel(uiRoot, {
+      onClose: () => {
+        this.guidePanel?.destroy()
+        this.guidePanel = null
       },
     })
   }

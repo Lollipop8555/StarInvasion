@@ -67,6 +67,7 @@ export interface Dict {
   speed: string
   pause: string
   mute: string
+  sound: string
   langLabel: string
   galaxyLabel: string
   galaxyWide: string
@@ -92,6 +93,7 @@ export interface Dict {
   recordsEmpty: string
   recordHint: (fought: number, total: number) => string
   codex: string
+  guide: string
   codexTabItems: string
   codexTabShips: string
   codexCount: (items: number, ships: number) => string
@@ -180,6 +182,7 @@ const DICT: Record<Lang, Dict> = {
     speed: '倍速',
     pause: '暂停',
     mute: '静音',
+    sound: '音效',
     // 小地图
     minimap: '战术图',
     // 其它
@@ -208,6 +211,7 @@ const DICT: Record<Lang, Dict> = {
     recordsEmpty: '还没有战绩，完成一局星系任务后会记录在这里',
     recordHint: (fought: number, total: number) => `已参战 ${fought} / ${total} 颗行星`,
     codex: '图鉴',
+    guide: '玩法',
     codexTabItems: '道具',
     codexTabShips: '星舰',
     codexCount: (items: number, ships: number) => `${items} 件道具 · ${ships} 种星舰`,
@@ -221,8 +225,8 @@ const DICT: Record<Lang, Dict> = {
     legacyBody: '旧版进度已失效，开始新的星系任务后会自动清除。',
     legacyOk: '知道了',
     legacyStart: '开始星系模式',
-    startKicker: 'STAR SWARM',
-    startTitle: '星轨虫群',
+    startKicker: 'STAR INVASION',
+    startTitle: '星际侵略',
     startSubtitle: '指挥舰队，占领宇宙',
     startNew: '开始游戏',
     startContinue: '继续游戏',
@@ -291,6 +295,7 @@ const DICT: Record<Lang, Dict> = {
     speed: 'Speed',
     pause: 'Pause',
     mute: 'Mute',
+    sound: 'Sound',
     minimap: 'Tactical',
     langLabel: '中文',
     galaxyLabel: 'Galaxy',
@@ -317,6 +322,7 @@ const DICT: Record<Lang, Dict> = {
     recordsEmpty: 'No records yet — finish a galaxy run to keep it here',
     recordHint: (fought: number, total: number) => `${fought} / ${total} planets fought`,
     codex: 'Codex',
+    guide: 'How to Play',
     codexTabItems: 'Items',
     codexTabShips: 'Ships',
     codexCount: (items: number, ships: number) => `${items} items · ${ships} ships`,
@@ -330,8 +336,8 @@ const DICT: Record<Lang, Dict> = {
     legacyBody: 'Your previous progress can no longer be loaded. It is cleared when you start a new galaxy run.',
     legacyOk: 'Got it',
     legacyStart: 'Start galaxy run',
-    startKicker: 'STAR SWARM',
-    startTitle: 'StarSwarm',
+    startKicker: 'STAR INVASION',
+    startTitle: 'Star Invasion',
     startSubtitle: 'Command your fleet. Conquer the universe.',
     startNew: 'Start Run',
     startContinue: 'Continue Run',

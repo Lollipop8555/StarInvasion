@@ -25,22 +25,17 @@ export interface HudState {
   level: number
   playerGarrison: number
   enemyGarrison: number
-  playerShips: number
-  enemyShips: number
-  cap: number
   status: 'running' | 'won' | 'lost'
 }
 
 export interface HudControlState {
   speed: number
   paused: boolean
-  muted: boolean
 }
 
 export interface HudCallbacks {
   onSpeed(): void
   onPause(): void
-  onMute(): void
 }
 
 export interface HudOptions {
@@ -48,7 +43,7 @@ export interface HudOptions {
   battleMode?: boolean
 }
 
-/** 顶栏：关卡 / 兵力对比 / 战场占用 / 控制 */
+/** 顶栏：关卡 / 兵力对比 / 控制 */
 export class Hud {
   readonly root: HTMLDivElement
   private readonly levelEl: HTMLSpanElement
@@ -56,12 +51,9 @@ export class Hud {
   private readonly enemyNumEl: HTMLSpanElement
   private readonly playerBarEl: HTMLDivElement
   private readonly enemyBarEl: HTMLDivElement
-  private readonly fieldEl: HTMLSpanElement
-  private readonly hostileEl: HTMLSpanElement
   private readonly statusEl: HTMLDivElement
   private readonly speedBtn: HTMLButtonElement
   private readonly pauseBtn: HTMLButtonElement
-  private readonly muteBtn: HTMLButtonElement
   private readonly battleMode: boolean
   private lastKey = ''
 
@@ -89,18 +81,6 @@ export class Hud {
     bar.append(this.playerBarEl, this.enemyBarEl)
     forceCell.append(forceHead, bar)
 
-    // 战场占用
-    const capCell = el('div', 'hud-cell')
-    const fieldRow = el('div', 'hud-cap-row')
-    fieldRow.append(el('span', 'hud-tag', t().hudField))
-    this.fieldEl = el('span', 'hud-cap-value', '0/0')
-    fieldRow.append(this.fieldEl)
-    const hostileRow = el('div', 'hud-cap-row')
-    hostileRow.append(el('span', 'hud-tag', t().hudVs))
-    this.hostileEl = el('span', 'hud-cap-value hud-cap-value--enemy', '0/0')
-    hostileRow.append(this.hostileEl)
-    capCell.append(fieldRow, hostileRow)
-
     // 状态
     this.statusEl = el('div', 'hud-status')
     this.statusEl.style.display = 'none'
@@ -116,19 +96,14 @@ export class Hud {
     this.pauseBtn.innerHTML = ICONS.pause
     this.pauseBtn.title = t().pause
     this.pauseBtn.addEventListener('click', () => callbacks.onPause())
-    this.muteBtn = el('button', 'hud-btn')
-    this.muteBtn.type = 'button'
-    this.muteBtn.innerHTML = ICONS.sound
-    this.muteBtn.title = t().mute
-    this.muteBtn.addEventListener('click', () => callbacks.onMute())
-    controls.append(this.speedBtn, this.pauseBtn, this.muteBtn)
+    controls.append(this.speedBtn, this.pauseBtn)
 
-    this.root.append(idCell, forceCell, capCell, this.statusEl, controls)
+    this.root.append(idCell, forceCell, this.statusEl, controls)
     parent.append(this.root)
   }
 
   update(state: HudState): void {
-    const key = `${state.level}|${state.playerGarrison}|${state.enemyGarrison}|${state.playerShips}|${state.enemyShips}|${state.status}`
+    const key = `${state.level}|${state.playerGarrison}|${state.enemyGarrison}|${state.status}`
     if (key === this.lastKey) return
     this.lastKey = key
 
@@ -139,9 +114,6 @@ export class Hud {
     const total = Math.max(1, state.playerGarrison + state.enemyGarrison)
     this.playerBarEl.style.width = `${(state.playerGarrison / total) * 100}%`
     this.enemyBarEl.style.width = `${(state.enemyGarrison / total) * 100}%`
-
-    this.fieldEl.textContent = `${state.playerShips}/${state.cap}`
-    this.hostileEl.textContent = `${state.enemyShips}/${state.cap}`
 
     if (state.status === 'running') {
       this.statusEl.style.display = 'none'
@@ -165,8 +137,6 @@ export class Hud {
     this.speedBtn.classList.toggle('hud-btn--on', state.speed > 1)
     this.pauseBtn.innerHTML = state.paused ? ICONS.play : ICONS.pause
     this.pauseBtn.classList.toggle('hud-btn--on', state.paused)
-    this.muteBtn.innerHTML = state.muted ? ICONS.mute : ICONS.sound
-    this.muteBtn.classList.toggle('hud-btn--on', !state.muted)
   }
 
   destroy(): void {

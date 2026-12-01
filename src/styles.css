@@ -1,5 +1,5 @@
 /* =====================================================================
-   星轨虫群 · 视觉系统
+   星际侵略 · 视觉系统
    方向：Mini Metro —— 扁平、细线、浅色字、无边框装饰、留白充足
    ===================================================================== */
 
@@ -194,24 +194,6 @@ body {
 .hud-force-bar-fill--enemy {
   background: var(--enemy);
   margin-left: auto;
-}
-
-.hud-cap-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.hud-cap-value {
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
-.hud-cap-value--enemy {
-  color: var(--dim);
 }
 
 .hud-status {
@@ -2415,5 +2397,221 @@ body {
     min-width: 64px;
     height: 32px;
     padding: 0 14px;
+  }
+}
+
+/* ---------------------------------------------------------- 首页工具 */
+
+.start-sound {
+  right: 82px;
+  min-width: 36px;
+  padding: 0 10px;
+}
+
+.start-lang--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.start-lang--icon svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.start-lang--muted {
+  color: var(--enemy);
+  border-color: rgba(247, 168, 184, 0.35);
+}
+
+/* ---------------------------------------------------------- 战斗 HUD 移动端 */
+
+@media (max-width: 720px) {
+  .hud {
+    top: 8px;
+    left: 8px;
+    height: 44px;
+    max-width: calc(100vw - 16px);
+    padding: 0 6px;
+  }
+
+  .hud-cell {
+    height: 28px;
+    padding: 0 10px;
+  }
+
+  .hud-level {
+    gap: 4px;
+    font-size: 15px;
+  }
+
+  .hud-force-head {
+    gap: 6px;
+  }
+
+  .hud-force-bar {
+    width: 96px;
+  }
+
+  .hud-controls {
+    padding: 0 2px 0 6px;
+  }
+
+  .battle-field-tag {
+    top: 60px;
+    left: 8px;
+  }
+}
+
+@media (max-width: 420px) {
+  .hud-cell {
+    padding: 0 8px;
+  }
+
+  .hud-force-bar {
+    width: 72px;
+  }
+
+  .hud-tag {
+    font-size: 8px;
+    letter-spacing: 0.1em;
+  }
+}
+
+/* ---------------------------------------------------------- 玩法说明 */
+
+.guide {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.72);
+  pointer-events: auto;
+}
+
+.guide-card {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 100%);
+  height: min(720px, 100%);
+  padding: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 20px;
+  background: #2e2e38;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.guide-title {
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.guide-close {
+  margin-left: auto;
+  min-height: 34px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.guide-close:hover {
+  background: var(--surface-3);
+}
+
+.guide-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 14px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.guide-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.guide-art {
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.guide-art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.guide-copy h3,
+.guide-tips h3 {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.guide-copy p {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.guide-tips {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.guide-tips ul {
+  margin: 8px 0 0 16px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+@media (max-width: 720px) {
+  .guide {
+    padding: 10px;
+  }
+
+  .guide-card {
+    height: 100%;
+    padding: 14px;
+  }
+
+  .guide-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

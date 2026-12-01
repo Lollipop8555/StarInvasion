@@ -173,6 +173,21 @@ export class Battle {
 
     if (existing) {
       const towardB = existing.a === from
+      // 同一条走廊只能有一个己方输送方向：反拖时撤掉原方向并让在途舰船掉头
+      const oppositeOwner = towardB ? existing.ownerBA : existing.ownerAB
+      if (oppositeOwner === owner) {
+        if (towardB) {
+          existing.ownerBA = null
+          existing.batchBA = 1
+          existing.autoBA = false
+        } else {
+          existing.ownerAB = null
+          existing.batchAB = 1
+          existing.autoAB = false
+        }
+        this.reverseLaneShips(existing, owner, from, to)
+      }
+
       if (towardB) {
         existing.ownerAB = owner
         existing.batchAB = Math.max(existing.batchAB, batch)
@@ -813,6 +828,24 @@ export class Battle {
     }
   }
 
+  /** 反拖管线时，把正在驶向旧终点的己方舰船掉头，改为驶向新终点 */
+  private reverseLaneShips(lane: Lane, owner: Owner, from: number, to: number): void {
+    const destination = this.planets[to]
+    if (!destination) return
+    for (const ship of this.ships) {
+      if (!ship.alive || ship.laneId !== lane.id || ship.owner !== owner) continue
+      if (ship.targetPlanet !== from) continue
+      this.leaveZone(ship)
+      ship.targetPlanet = to
+      ship.originPlanet = from
+      ship.state = 'travel'
+      ship.targetShip = -1
+      ship.departed = true
+      ship.waypointX = destination.x
+      ship.waypointY = destination.y
+    }
+  }
+
   private destroyLane(lane: Lane): void {
     if (!lane.alive) return
     lane.alive = false
@@ -913,6 +946,17 @@ export class Battle {
     if (!target) {
       this.despawn(ship)
       return
+    }
+
+    // 攻击范围内有敌舰就停下先打；没有可打的才继续沿管线移动
+    const foe = ship.targetShip >= 0 ? this.ships[ship.targetShip] : null
+    if (foe && foe.alive) {
+      const foeDist = Math.hypot(foe.x - ship.x, foe.y - ship.y)
+      if (foeDist <= ship.attackRange + foe.hitR) {
+        ship.vx = 0
+        ship.vy = 0
+        return
+      }
     }
 
     const dx = ship.waypointX - ship.x
