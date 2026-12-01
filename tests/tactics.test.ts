@@ -53,6 +53,7 @@ const PLANET: Planet = {
   r: 30,
   owner: OWNER.enemy,
   home: false,
+  kind: 'rocky',
   resource: null,
   gold: false,
   stacks: [],

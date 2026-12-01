@@ -1,4 +1,6 @@
 import Phaser from 'phaser'
+import { PLANET_KINDS } from '../data/planetKinds'
+import type { PlanetKind } from '../data/planetKinds'
 import { RESOURCES } from '../data/resources'
 import { resourceBonus, resourceName } from '../i18n'
 import { garrisonCount } from '../sim/planet'
@@ -23,6 +25,24 @@ const UNIT_TEX: Record<UnitTypeId, string> = {
   jammer: TEX.jammer,
 }
 
+interface PlanetDecor {
+  moons: number
+  moonSize: number
+  /** 卫星轨道半径 = 星球半径 × 该系数 */
+  orbit: number
+  ring: 'none' | 'thin' | 'thick' | 'double'
+  dashed: boolean
+}
+
+/** 装饰只跟“星球本身的类型”有关，与阵营、生产兵种都无关 */
+const KIND_DECOR: Record<PlanetKind, PlanetDecor> = {
+  rocky: { moons: 1, moonSize: 3.8, orbit: 1.62, ring: 'none', dashed: false },
+  gas: { moons: 2, moonSize: 3.4, orbit: 1.72, ring: 'thick', dashed: false },
+  ice: { moons: 1, moonSize: 3.4, orbit: 1.6, ring: 'thin', dashed: true },
+  barren: { moons: 0, moonSize: 0, orbit: 1.5, ring: 'none', dashed: true },
+  lava: { moons: 3, moonSize: 2.9, orbit: 1.55, ring: 'none', dashed: false },
+}
+
 /** 同色系压暗，用作星球内部的兵种水印 */
 function shade(color: number, factor: number): number {
   const r = Math.round(((color >> 16) & 0xff) * factor)
@@ -41,6 +61,7 @@ export class PlanetRenderer {
   private readonly labels: Phaser.GameObjects.Text[] = []
   private readonly resourceLabels: Phaser.GameObjects.Text[] = []
   private readonly icons: Phaser.GameObjects.Image[] = []
+  private readonly stackIcons: Phaser.GameObjects.Image[][] = []
   private readonly planets: Planet[]
   private fontSize = 0
   private resourceFontSize = 0
@@ -71,19 +92,31 @@ export class PlanetRenderer {
         .setVisible(false)
       this.resourceLabels.push(resourceLabel)
 
-      // 星球内部：当前选中的兵种图形（同阵营色调压暗）
+      // 星球内部：中间是当前生产兵种，周围是其他驻军兵种
       const icon = scene.add
         .image(planet.x, planet.y, UNIT_TEX[planet.activeType])
         .setOrigin(0.5)
         .setDepth(3)
       this.icons.push(icon)
+
+      const small: Phaser.GameObjects.Image[] = []
+      for (let i = 0; i < 5; i++) {
+        small.push(
+          scene.add
+            .image(planet.x, planet.y, UNIT_TEX[planet.activeType])
+            .setOrigin(0.5)
+            .setDepth(3)
+            .setVisible(false),
+        )
+      }
+      this.stackIcons.push(small)
     }
   }
 
   /**
    * @param cssPerWorld 1 个世界单位对应多少屏幕 CSS 像素（= zoom × 画布显示缩放）
    */
-  sync(battle: Battle, cssPerWorld: number): void {
+  sync(battle: Battle, cssPerWorld: number, time = 0): void {
     const g = this.gfx
     g.clear()
 
@@ -102,9 +135,12 @@ export class PlanetRenderer {
     const resourceFont = this.resourceFontSize || wantRes
 
     for (const planet of battle.planets) {
-      // 底色永远按归属渲染；金矿星只用金色外环标记，不能盖掉阵营色
+      // 底色永远按归属渲染
       const color = ownerColor(planet.owner)
       const claimed = planet.owner !== OWNER.neutral
+
+      // 轨道/星环的后半段先画，随后被星球本体挡住
+      this.drawDecor(g, planet, time, 'back')
 
       if (claimed) {
         g.fillStyle(color, 1)
@@ -116,62 +152,137 @@ export class PlanetRenderer {
         g.strokeCircle(planet.x, planet.y, planet.r)
       }
 
-      this.drawComposition(g, planet)
-      this.syncIcon(planet, color)
+      // 前半段画在本体之上
+      this.drawDecor(g, planet, time, 'front')
+      this.syncIcons(planet, color)
       if (planet.resource) this.drawResourceRing(g, planet)
       this.drawLabel(planet, color, claimed, fontSize)
       this.drawResourceLabel(planet, resourceFont)
     }
   }
 
-  /** 星球内部显示当前兵种：同阵营色调压暗，作为印记 */
-  private syncIcon(planet: Planet, color: number): void {
-    const icon = this.icons[planet.id]
-    if (!icon) return
+  /** 装饰：星球类型自己的卫星 / 星环，前半与后半分开画以形成遮挡 */
+  private drawDecor(
+    g: Phaser.GameObjects.Graphics,
+    planet: Planet,
+    time: number,
+    phase: 'back' | 'front',
+  ): void {
+    const decor = KIND_DECOR[planet.kind]
+    const color = shade(PLANET_KINDS[planet.kind].color, 0.78)
+    const tilt = -0.32
+    const from = phase === 'back' ? Math.PI : 0
+    const to = phase === 'back' ? Math.PI * 2 : Math.PI
 
-    // 中立星不生产，不显示兵种
-    const visible = planet.owner !== OWNER.neutral
-    icon.setVisible(visible)
-    if (!visible) return
+    if (decor.ring === 'thick') {
+      this.strokeOrbit(g, planet.x, planet.y, planet.r * 1.35, planet.r * 1.35 * 0.42, tilt, color, 0.45, 3, false, from, to)
+    } else if (decor.ring === 'thin') {
+      this.strokeOrbit(g, planet.x, planet.y, planet.r * 1.48, planet.r * 1.48 * 0.42, tilt, color, 0.34, 1.8, false, from, to)
+    } else if (decor.ring === 'double') {
+      this.strokeOrbit(g, planet.x, planet.y, planet.r * 1.32, planet.r * 1.32 * 0.48, tilt, color, 0.4, 2, false, from, to)
+      this.strokeOrbit(g, planet.x, planet.y, planet.r * 1.52, planet.r * 1.52 * 0.44, tilt, color, 0.26, 1.5, false, from, to)
+    }
 
-    const texture = UNIT_TEX[planet.activeType]
-    if (icon.texture.key !== texture) icon.setTexture(texture)
-    icon.setPosition(planet.x, planet.y)
-    icon.setDisplaySize(planet.r * 1.5, planet.r * 1.5)
-    icon.setTint(shade(color, 0.52))
-    icon.setAlpha(0.72)
+    if (decor.moons <= 0) return
+
+    const rx = planet.r * decor.orbit
+    const ry = rx * 0.54
+    this.strokeOrbit(
+      g,
+      planet.x,
+      planet.y,
+      rx,
+      ry,
+      tilt,
+      color,
+      decor.dashed ? 0.26 : 0.16,
+      1,
+      decor.dashed,
+      from,
+      to,
+    )
+
+    for (let i = 0; i < decor.moons; i++) {
+      const angle = time * 0.35 + (i * Math.PI * 2) / decor.moons + planet.id * 1.3
+      const norm = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
+      const isBack = norm >= Math.PI && norm <= Math.PI * 2
+      if ((phase === 'back') !== isBack) continue
+
+      const moon = ellipsePoint(planet.x, planet.y, rx, ry, tilt, angle)
+      g.fillStyle(color, isBack ? 0.55 : 0.9)
+      g.fillCircle(moon.x, moon.y, decor.moonSize)
+    }
   }
 
-  /** 驻军构成：细分段圆环 */
-  private drawComposition(g: Phaser.GameObjects.Graphics, planet: Planet): void {
-    const total = garrisonCount(planet)
-    if (total <= 0) return
+  /** 描一条可倾斜的椭圆轨道；可只画角度区间，从而分前后两段 */
+  private strokeOrbit(
+    g: Phaser.GameObjects.Graphics,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    tilt: number,
+    color: number,
+    alpha: number,
+    width = 1,
+    dashed = false,
+    from = 0,
+    to = Math.PI * 2,
+  ): void {
+    g.lineStyle(width, color, alpha)
+    const steps = 44
+    for (let i = 0; i < steps; i++) {
+      if (dashed && i % 2 === 1) continue
+      const a0 = (Math.PI * 2 * i) / steps
+      const a1 = (Math.PI * 2 * (i + 1)) / steps
+      const mid = a0 + (a1 - a0) / 2
+      if (mid < from || mid >= to) continue
+      const p0 = ellipsePoint(cx, cy, rx, ry, tilt, a0)
+      const p1 = ellipsePoint(cx, cy, rx, ry, tilt, a1)
+      g.lineBetween(p0.x, p0.y, p1.x, p1.y)
+    }
+  }
 
-    const claimed = planet.owner !== OWNER.neutral
-    const radius = planet.r + 9
-    const width = 4
-    const gap = 0.07
-    let start = -Math.PI / 2
+  /** 星球内部：中间大图标 = 当前生产兵种；周围小图标 = 其他已有兵种 */
+  private syncIcons(planet: Planet, color: number): void {
+    const central = this.icons[planet.id]
+    if (!central) return
 
+    const others: UnitTypeId[] = []
     for (const stack of planet.stacks) {
-      const span = (stack.count / total) * Math.PI * 2
-      const color = UNIT_COLORS[stack.typeId] ?? 0xffffff
+      if (stack.count <= 0) continue
+      if (stack.typeId === planet.activeType) continue
+      if (!others.includes(stack.typeId)) others.push(stack.typeId)
+    }
 
-      if (span > gap) {
-        const a0 = start + gap / 2
-        const a1 = start + span - gap / 2
+    const tint = shade(color, 0.52)
+    const texture = UNIT_TEX[planet.activeType]
+    if (central.texture.key !== texture) central.setTexture(texture)
+    const centralSize = planet.r * (others.length > 0 ? 1.0 : 1.5)
+    central.setVisible(true)
+    central.setPosition(planet.x, planet.y)
+    central.setDisplaySize(centralSize, centralSize)
+    central.setTint(tint)
+    central.setAlpha(0.85)
 
-        g.lineStyle(width, color, claimed ? 0.95 : 0.4)
-        g.beginPath()
-        g.arc(planet.x, planet.y, radius, a0, a1)
-        g.strokePath()
-
-        g.fillStyle(color, claimed ? 0.95 : 0.4)
-        g.fillCircle(planet.x + Math.cos(a0) * radius, planet.y + Math.sin(a0) * radius, width / 2)
-        g.fillCircle(planet.x + Math.cos(a1) * radius, planet.y + Math.sin(a1) * radius, width / 2)
+    const small = this.stackIcons[planet.id] ?? []
+    for (let i = 0; i < small.length; i++) {
+      const icon = small[i] as Phaser.GameObjects.Image
+      const typeId = others[i]
+      if (!typeId) {
+        icon.setVisible(false)
+        continue
       }
-
-      start += span
+      const angle = -Math.PI / 2 + (i / Math.max(1, others.length)) * Math.PI * 2
+      const radius = planet.r * 0.62
+      const size = planet.r * 0.5
+      const key = UNIT_TEX[typeId]
+      if (icon.texture.key !== key) icon.setTexture(key)
+      icon.setVisible(true)
+      icon.setPosition(planet.x + Math.cos(angle) * radius, planet.y + Math.sin(angle) * radius)
+      icon.setDisplaySize(size, size)
+      icon.setTint(shade(UNIT_COLORS[typeId] ?? 0xffffff, 0.8))
+      icon.setAlpha(0.85)
     }
   }
 
@@ -217,4 +328,19 @@ export class PlanetRenderer {
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value
+}
+
+function ellipsePoint(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  tilt: number,
+  angle: number,
+): { x: number; y: number } {
+  const ex = Math.cos(angle) * rx
+  const ey = Math.sin(angle) * ry
+  const c = Math.cos(tilt)
+  const s = Math.sin(tilt)
+  return { x: cx + ex * c - ey * s, y: cy + ex * s + ey * c }
 }

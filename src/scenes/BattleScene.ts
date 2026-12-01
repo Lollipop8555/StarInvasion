@@ -287,7 +287,7 @@ export class BattleScene extends Phaser.Scene {
 
   private renderWorld(): void {
     this.cssPerWorld = this.cameras.main.zoom * (this.scale.displaySize.width / GAME_WIDTH)
-    this.planetRenderer.sync(this.battle, this.cssPerWorld)
+    this.planetRenderer.sync(this.battle, this.cssPerWorld, this.time.now / 1000)
     this.zoneRenderer.sync(this.battle)
     this.laneRenderer.sync(this.battle)
     this.shipRenderer.sync(this.battle)

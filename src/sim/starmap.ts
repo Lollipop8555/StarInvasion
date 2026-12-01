@@ -1,5 +1,7 @@
 import { WORLD_HEIGHT, WORLD_WIDTH, MIN_PLANET_DIST } from '../constants'
 import type { LevelConfig } from '../data/levels'
+import { PLANET_KIND_LIST } from '../data/planetKinds'
+import type { PlanetKind } from '../data/planetKinds'
 import { NON_GOLD_RESOURCES } from '../data/resources'
 import type { ResourceId } from '../data/resources'
 import { UNIT_ORDER } from '../data/units'
@@ -179,6 +181,7 @@ export function generateStarMap(seed: number, cfg: LevelConfig): Planet[] {
       r,
       owner,
       home: isPlayerHome || isEnemyHome,
+      kind: PLANET_KIND_LIST[rng.int(0, PLANET_KIND_LIST.length)] as PlanetKind,
       resource: isGold ? 'gold' : (resourceByIndex.get(index) ?? null),
       gold: isGold,
       stacks: [makeStack(activeType, 1, garrison)],

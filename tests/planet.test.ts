@@ -12,6 +12,7 @@ function makePlanet(overrides: Partial<Planet> = {}): Planet {
     r: 30,
     owner: OWNER.neutral,
     home: false,
+    kind: 'rocky',
     resource: null,
     gold: false,
     stacks: [],

@@ -1,5 +1,6 @@
 /** 领域类型：sim 层唯一的数据定义，不依赖 Phaser。 */
 
+import type { PlanetKind } from '../data/planetKinds'
 import type { ResourceId } from '../data/resources'
 
 export type Owner = 0 | 1 | 2
@@ -33,6 +34,8 @@ export interface Planet {
   owner: Owner
   /** 是否为该阵营的母星（开局固定驻军、出生点） */
   home: boolean
+  /** 星球本身类型（岩石/气态/冰霜/荒芜/熔岩），只影响外观装饰 */
+  kind: PlanetKind
   /** 资源星类型；null 为普通星。增益只对当前拥有者生效 */
   resource: ResourceId | null
   gold: boolean
