@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LEVELS } from '../src/data/levels'
 import { Battle } from '../src/sim/battle'
 import { garrisonCount } from '../src/sim/planet'
+import { generateStarMap } from '../src/sim/starmap'
 import { OWNER } from '../src/sim/types'
 
 function makeBattle(seed = 1, level = 1): Battle {
@@ -131,6 +132,83 @@ describe('Battle 生命周期', () => {
     const alive = battle.ships.filter((s) => s.alive)
     expect(alive.length).toBeGreaterThan(0)
     expect(lane!.inFlight).toBeGreaterThan(0)
+  })
+
+  it('银河坐标超出经典世界边界时仍能索敌开火', () => {
+    const base = generateStarMap(17, LEVELS[1]!)
+    const planets = base.map((planet) => ({ ...planet, x: planet.x + 2200 }))
+    const battle = new Battle({ seed: 17, level: LEVELS[1]!, planets })
+    const home = battle.planets[battle.homePlanetId]!
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    home.stacks = [{ typeId: 'drone', tier: 1, count: 80, topHp: 100 }]
+    battle.addLane(home.id, enemy.id, 3)
+
+    let sawLock = false
+    const before = garrisonCount(enemy)
+    for (let i = 0; i < 60 * 20; i++) {
+      battle.step(1 / 60)
+      if (battle.ships.some((ship) => ship.alive && ship.owner === OWNER.player && ship.targetShip >= 0)) {
+        sawLock = true
+      }
+      if (sawLock && garrisonCount(enemy) < before) break
+    }
+    expect(sawLock).toBe(true)
+    expect(garrisonCount(enemy)).toBeLessThan(before)
+  })
+
+  it('蜂群子体在己方战场清空后会沿敌方管线反攻', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[2]!, ai: false })
+    const home = battle.planets.find((planet) => planet.owner === OWNER.player)!
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    const internals = battle as unknown as {
+      addLaneFor(owner: number, from: number, to: number, batch: number): { id: number } | null
+      spawnShip(
+        owner: number,
+        typeId: 'drone',
+        tier: number,
+        x: number,
+        y: number,
+        targetPlanet: number,
+        originPlanet: number,
+        laneId: number,
+      ): {
+        id: number
+        gen: number
+        splitLeft: number
+        state: string
+        zoneId: number
+        departed: boolean
+        targetPlanet: number
+        laneId: number
+      } | null
+    }
+
+    const lane = internals.addLaneFor(OWNER.enemy, enemy.id, home.id, 1)
+    expect(lane).not.toBeNull()
+    const child = internals.spawnShip(
+      OWNER.player,
+      'drone',
+      1,
+      home.x,
+      home.y,
+      home.id,
+      home.id,
+      -1,
+    )!
+    child.gen = 1
+    child.splitLeft = 0
+    child.state = 'fight'
+    child.zoneId = home.id
+    child.departed = true
+    const zone = battle.zones[home.id]!
+    zone.ships.push(child.id)
+    zone.occupancy[OWNER.player] += 1
+
+    for (let i = 0; i < 60 * 3 && child.state !== 'travel'; i++) battle.step(1 / 60)
+
+    expect(child.state).toBe('travel')
+    expect(child.targetPlanet).toBe(enemy.id)
+    expect(child.laneId).toBe(lane!.id)
   })
 
   it('伤害不会产生 NaN', () => {
@@ -312,6 +390,28 @@ describe('管线规则', () => {
 
     expect(battle.removeLane(lane.id)).toBe(false)
     expect(lane.alive).toBe(true)
+  })
+
+  it('进攻中立星可以撤回兵力，正在交战的敌方星球不能撤', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const neutral = battle.planets.find((planet) => planet.owner === OWNER.neutral)!
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+
+    const neutralLane = battle.addLane(home.id, neutral.id, 1)!
+    expect(battle.canRecallLane(neutralLane)).toBe(true)
+    home.stacks = [{ typeId: 'drone', tier: 1, count: 20, topHp: 100 }]
+    for (let i = 0; i < 60 * 3; i++) battle.step(1 / 60)
+    expect(neutralLane.inFlight).toBeGreaterThan(0)
+
+    const enemyLane = battle.addLane(home.id, enemy.id, 1)!
+    expect(battle.canRecallLane(enemyLane)).toBe(false)
+    expect(battle.withdrawLane(enemyLane.id)).toBe(false)
+    expect(enemyLane.alive).toBe(true)
+
+    expect(battle.withdrawLane(neutralLane.id)).toBe(true)
+    expect(neutralLane.alive).toBe(false)
+    expect(battle.ships.some((ship) => ship.alive && ship.state === 'return')).toBe(true)
   })
 
   it('laneAt 只会命中自己的线', () => {

@@ -2,7 +2,8 @@ import { AUTO_DEFENSE_RATE, LANE_INTERVAL, MAX_SHIPS, WORLD_HEIGHT, WORLD_WIDTH,
 import type { LevelConfig } from '../data/levels'
 import { RESOURCES } from '../data/resources'
 import { UNITS, resolveUnitStats } from '../data/units'
-import { pickTarget } from './ai'
+import { AI_PROFILES, aiTierOf, pickTarget } from './ai'
+import type { AiProfile } from './ai'
 import { armorMultiplier, targetScore } from './combat'
 import { createLane, laneWidth } from './lane'
 import { FP, clamp, distance, distToSegment } from './math'
@@ -33,6 +34,10 @@ export interface BattleOptions {
   level: LevelConfig
   /** 关闭敌方 AI（调试与基准测试用） */
   ai?: boolean
+  /** 直接传入战场行星（银河模式）；不传则按关卡生成 */
+  planets?: Planet[]
+  /** 战场模式：所有行星同色才分胜负 */
+  battlefield?: boolean
 }
 
 /** 守军规模上限 = 来袭数量 × 该倍数（略高于 1，让防守方有一点优势） */
@@ -74,8 +79,15 @@ export class Battle {
   private mods: LoadoutMods = emptyMods()
   private rosterTiers: Partial<Record<UnitTypeId, number>> = {}
   private aiTimer = 1.5
+  /** 行为等级 T0~T3，由场次与危机度决定（见 ai.ts） */
+  private readonly aiTier: number
+  /** 索敌网格尺寸：银河战场坐标会超过经典世界的 1600×900 */
+  private readonly gridWidth: number
+  private readonly gridHeight: number
+  private recallCooldown = 0
   private readonly aiStrength: number
   private readonly aiEnabled: boolean
+  private readonly battlefieldMode: boolean
   private readonly travelList: Ship[] = []
   private grid: Ship[][] = []
   /** 走廊内分裂的节流计时 */
@@ -85,10 +97,21 @@ export class Battle {
 
   constructor(opts: BattleOptions) {
     this.rng = new Rng(opts.seed)
-    this.planets = generateStarMap(opts.seed, opts.level)
+    this.battlefieldMode = opts.battlefield === true
+    this.planets = opts.planets
+      ? opts.planets.map((planet) => ({
+          ...planet,
+          stacks: planet.stacks.map((stack) => ({ ...stack })),
+        }))
+      : generateStarMap(opts.seed, opts.level)
     this.zones = createZones(this.planets)
+    const maxX = this.planets.reduce((max, planet) => Math.max(max, planet.x), 0)
+    const maxY = this.planets.reduce((max, planet) => Math.max(max, planet.y), 0)
+    this.gridWidth = Math.max(WORLD_WIDTH, maxX + 300)
+    this.gridHeight = Math.max(WORLD_HEIGHT, maxY + 300)
     this.cap = opts.level.cap
     this.aiStrength = opts.level.ai
+    this.aiTier = opts.level.tier ?? aiTierOf(Math.max(0, opts.level.level - 1), 0)
     this.aiEnabled = opts.ai !== false
     this.ships = Array.from({ length: MAX_SHIPS }, () => makeEmptyShip())
     const home =
@@ -196,6 +219,63 @@ export class Battle {
     return true
   }
 
+  /**
+   * 玩家能否撤回这条线：
+   * 只有“正在打中立星”的线可以撤；正在和红方交战的线必须打出结果。
+   */
+  canRecallLane(lane: Lane): boolean {
+    if (!lane.alive) return false
+    if (lane.ownerAB !== OWNER.player && lane.ownerBA !== OWNER.player) return false
+    const target = this.planets[lane.a === this.playerSource(lane) ? lane.b : lane.a]
+    return target !== undefined && target.owner === OWNER.neutral
+  }
+
+  private playerSource(lane: Lane): number {
+    return lane.ownerAB === OWNER.player ? lane.a : lane.b
+  }
+
+  /**
+   * 撤回玩家管线：在途舰船掉头回源星，取消该方向输送。
+   * 仅允许从中立星撤回；与红方交战的管线不能撤。
+   */
+  withdrawLane(id: number): boolean {
+    const lane = this.lanes.find((item) => item.id === id && item.alive)
+    if (!lane || !this.canRecallLane(lane)) return false
+
+    let recalled = 0
+    for (const ship of this.ships) {
+      if (!ship.alive || ship.laneId !== lane.id || ship.owner !== OWNER.player) continue
+      this.leaveZone(ship)
+      ship.state = 'return'
+      ship.laneId = -1
+      ship.targetPlanet = ship.originPlanet
+      ship.targetShip = -1
+      ship.departed = true
+      ship.vx = 0
+      ship.vy = 0
+      recalled += 1
+    }
+
+    if (lane.ownerAB === OWNER.player) {
+      lane.ownerAB = null
+      lane.batchAB = 1
+      lane.autoAB = false
+    }
+    if (lane.ownerBA === OWNER.player) {
+      lane.ownerBA = null
+      lane.batchBA = 1
+      lane.autoBA = false
+    }
+    lane.inFlight = Math.max(0, lane.inFlight - recalled)
+
+    if (lane.ownerAB === null && lane.ownerBA === null) {
+      this.destroyLane(lane)
+    } else {
+      lane.width = laneWidth(lane.batchAB, lane.batchBA)
+    }
+    return true
+  }
+
   /** 命中点附近的管线（可按阵营过滤） */
   laneAt(x: number, y: number, tolerance: number, owner?: Owner): Lane | null {
     let best: Lane | null = null
@@ -240,20 +320,145 @@ export class Battle {
   private stepAI(dt: number): void {
     if (!this.aiEnabled) return
     this.aiTimer -= dt
+    if (this.recallCooldown > 0) this.recallCooldown -= dt
     if (this.aiTimer > 0) return
     this.aiTimer = Math.max(0.6, 1.8 / Math.max(0.5, this.aiStrength))
 
-    const batch = this.aiStrength >= 1.3 ? 2 : 1
+    const tier = this.aiTier
+    const profile = AI_PROFILES[tier] as AiProfile
+
+    // T3 会拆自己的线，把在途兵力收回受攻的星
+    if (tier >= 3) this.tryRecallLane()
+
+    let budget = profile.maxLanes - this.enemyLaneCount()
+    if (budget <= 0) return
+
+    // T2+ 先守家：自家受攻时反打进攻源头
+    if (tier >= 2) {
+      const defense = this.pickDefenseOrder(profile)
+      if (defense) {
+        this.addLaneFor(OWNER.enemy, defense.from, defense.to, profile.batch)
+        budget -= 1
+      }
+    }
+
+    const options = tier === 0
+      ? {}
+      : {
+          preferResource: true,
+          focusAnchor: tier >= 3,
+          expedition: tier >= 3 ? this.expeditionSources() : undefined,
+        }
 
     for (const planet of this.planets) {
+      if (budget <= 0) break
       if (planet.owner !== OWNER.enemy) continue
-      if (garrisonCount(planet) < 10) continue
+      if (garrisonCount(planet) < profile.reserve + profile.batch) continue
       if (this.hasLaneFrom(planet.id, OWNER.enemy)) continue
 
-      const target = pickTarget(planet, this.planets)
+      const target = pickTarget(planet, this.planets, options)
       if (!target) continue
-      this.addLaneFor(OWNER.enemy, planet.id, target.id, batch)
+      this.addLaneFor(OWNER.enemy, planet.id, target.id, profile.batch)
+      budget -= 1
     }
+  }
+
+  private enemyLaneCount(): number {
+    let count = 0
+    for (const lane of this.lanes) {
+      if (!lane.alive) continue
+      if (lane.ownerAB === OWNER.enemy || lane.ownerBA === OWNER.enemy) count += 1
+    }
+    return count
+  }
+
+  /** 找出受攻的自家星，并从有富余的星派兵反打进攻源头 */
+  private pickDefenseOrder(profile: AiProfile): { from: number; to: number } | null {
+    for (const planet of this.planets) {
+      if (planet.owner !== OWNER.enemy) continue
+      if (!this.hasIncomingAttack(planet.id, OWNER.enemy)) continue
+      const attacker = this.attackingSourceOf(planet.id, OWNER.enemy)
+      if (attacker < 0) continue
+
+      let bestFrom = -1
+      let bestGarrison = 0
+      for (const source of this.planets) {
+        if (source.owner !== OWNER.enemy || source.id === planet.id) continue
+        if (this.hasLaneFrom(source.id, OWNER.enemy)) continue
+        const garrison = garrisonCount(source)
+        if (garrison < profile.reserve + profile.batch) continue
+        if (garrison > bestGarrison) {
+          bestGarrison = garrison
+          bestFrom = source.id
+        }
+      }
+      if (bestFrom >= 0) return { from: bestFrom, to: attacker }
+    }
+    return null
+  }
+
+  private attackingSourceOf(planetId: number, owner: Owner): number {
+    for (const lane of this.lanes) {
+      if (!lane.alive) continue
+      const a = this.planets[lane.a]
+      const b = this.planets[lane.b]
+      if (!a || !b) continue
+      if (b.id === planetId && lane.ownerAB !== null && lane.ownerAB !== owner) return lane.a
+      if (a.id === planetId && lane.ownerBA !== null && lane.ownerBA !== owner) return lane.b
+    }
+    return -1
+  }
+
+  /** 玩家正在远征的星：这些星守备空虚，T3 会去抓 */
+  private expeditionSources(): Set<number> {
+    const set = new Set<number>()
+    for (const lane of this.lanes) {
+      if (!lane.alive) continue
+      if (lane.ownerAB === OWNER.player) set.add(lane.a)
+      if (lane.ownerBA === OWNER.player) set.add(lane.b)
+    }
+    return set
+  }
+
+  /** T3：自家星受攻且驻军不足时，把在途兵力召回 */
+  private tryRecallLane(): void {
+    if (this.recallCooldown > 0) return
+    for (const lane of this.lanes) {
+      if (!lane.alive || lane.inFlight <= 0) continue
+      const from =
+        lane.ownerAB === OWNER.enemy ? lane.a : lane.ownerBA === OWNER.enemy ? lane.b : -1
+      if (from < 0) continue
+      const planet = this.planets[from]
+      if (!planet || planet.owner !== OWNER.enemy) continue
+      // 只有进攻中立星的线可以撤；与玩家交战的线必须打出结果
+      const to = lane.ownerAB === OWNER.enemy ? lane.b : lane.a
+      const target = this.planets[to]
+      if (!target || target.owner !== OWNER.neutral) continue
+      if (!this.hasIncomingAttack(from, OWNER.enemy)) continue
+      if (garrisonCount(planet) >= 10) continue
+
+      this.recallLane(lane, OWNER.enemy)
+      this.recallCooldown = 4
+      return
+    }
+  }
+
+  /** 拆掉一条自己的线，在途舰船掉头回源星（兵力回收，不凭空消失） */
+  private recallLane(lane: Lane, owner: Owner): void {
+    let recalled = 0
+    for (const ship of this.ships) {
+      if (!ship.alive || ship.laneId !== lane.id || ship.owner !== owner) continue
+      this.leaveZone(ship)
+      ship.laneId = -1
+      ship.state = 'return'
+      ship.targetPlanet = ship.originPlanet
+      ship.targetShip = -1
+      ship.departed = true
+      ship.vx = 0
+      ship.vy = 0
+      recalled += 1
+    }
+    if (recalled > 0) this.destroyLane(lane)
   }
 
   private hasLaneFrom(planetId: number, owner: Owner): boolean {
@@ -817,6 +1022,20 @@ export class Battle {
     const planet = this.planets[zone.planetId]
     if (!planet) return
 
+    // 己方战场刚清空：已经爆开的蜂群沿着来袭管线直接反攻，而不是回巢
+    if (
+      ship.gen > 0 &&
+      planet.owner === ship.owner &&
+      zone.clearSince > 0.8 &&
+      (zone.occupancy[ship.owner === OWNER.player ? OWNER.enemy : OWNER.player] ?? 0) === 0
+    ) {
+      const lane = this.counterLaneFor(planet.id, ship.owner)
+      if (lane) {
+        this.sendToCounter(ship, planet, lane)
+        return
+      }
+    }
+
     // 己方战场清空 3 秒、且没有敌对管线再指向本星时，场上的己方飞船收回驻军。
     // 只要攻击线还在，守军就留在场上布防——不能打一批就撤、下一批再来。
     if (planet.owner === ship.owner && !zone.threatened && zone.clearSince > 3) {
@@ -886,6 +1105,41 @@ export class Battle {
     }
   }
 
+  /** 从本星出发、对端仍属于敌方的管线（用于防御成功后的反攻） */
+  private counterLaneFor(planetId: number, owner: Owner): Lane | null {
+    for (const lane of this.lanes) {
+      if (!lane.alive) continue
+      let otherId = -1
+      if (lane.a === planetId) otherId = lane.b
+      else if (lane.b === planetId) otherId = lane.a
+      else continue
+      const other = this.planets[otherId]
+      if (!other || other.owner === owner) continue
+      return lane
+    }
+    return null
+  }
+
+  /** 把战场里的蜂群子体送回走廊，朝管线另一端反攻 */
+  private sendToCounter(ship: Ship, planet: Planet, lane: Lane): void {
+    const otherId = lane.a === planet.id ? lane.b : lane.a
+    const target = this.planets[otherId]
+    if (!target) return
+
+    this.leaveZone(ship)
+    ship.state = 'travel'
+    ship.laneId = lane.id
+    ship.targetPlanet = otherId
+    ship.originPlanet = planet.id
+    ship.targetShip = -1
+    ship.departed = true
+    ship.vx = 0
+    ship.vy = 0
+    ship.waypointX = target.x
+    ship.waypointY = target.y
+    lane.inFlight += 1
+  }
+
   private steerTo(ship: Ship, tx: number, ty: number, dt: number): void {
     const dx = tx - ship.x
     const dy = ty - ship.y
@@ -893,8 +1147,7 @@ export class Battle {
     ship.vx = (dx / dist) * ship.speed
     ship.vy = (dy / dist) * ship.speed
     ship.x += ship.vx * dt
-    ship.y += ship.vy * dt
-  }
+    ship.y += ship.vy * dt  }
 
 // ---------------------------------------------------------------- 蜂群分裂
 
@@ -1156,8 +1409,8 @@ export class Battle {
    */
   private updateTargets(dt: number): void {
     const CELL = 96
-    const cols = Math.ceil(WORLD_WIDTH / CELL)
-    const rows = Math.ceil(WORLD_HEIGHT / CELL)
+    const cols = Math.ceil(this.gridWidth / CELL)
+    const rows = Math.ceil(this.gridHeight / CELL)
 
     if (this.grid.length !== cols * rows) {
       this.grid = Array.from({ length: cols * rows }, () => [] as Ship[])
@@ -1385,7 +1638,21 @@ export class Battle {
   }
 
   private stepVictory(): void {
-    // 胜负只看"还剩多少星球"，母星丢了不等于输——只要手上还有星继续打
+    if (this.battlefieldMode) {
+      // 战场：所有行星（含中立）变成同一种颜色才结束
+      const allPlayer = this.planets.every((planet) => planet.owner === OWNER.player)
+      const allEnemy = this.planets.every((planet) => planet.owner === OWNER.enemy)
+      if (allPlayer) {
+        this.status = 'won'
+        this.events.push({ kind: 'won' })
+      } else if (allEnemy) {
+        this.status = 'lost'
+        this.events.push({ kind: 'lost' })
+      }
+      return
+    }
+
+    // 快速模式：胜负只看"还剩多少星球"
     const enemiesLeft = this.planets.some((planet) => planet.owner === OWNER.enemy)
     const mineLeft = this.planets.some((planet) => planet.owner === OWNER.player)
 

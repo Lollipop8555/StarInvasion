@@ -3,11 +3,55 @@ import { garrisonCount } from './planet'
 import type { Planet } from './types'
 import { OWNER } from './types'
 
+export type AiTier = 0 | 1 | 2 | 3
+
+export interface AiProfile {
+  /** 同时存在的进攻管线上限 */
+  maxLanes: number
+  /** 每次出兵数量 */
+  batch: number
+  /** 保留驻军（低于这个数不出兵） */
+  reserve: number
+}
+
+export const AI_PROFILES: readonly AiProfile[] = [
+  { maxLanes: 1, batch: 1, reserve: 10 },
+  { maxLanes: 2, batch: 2, reserve: 8 },
+  { maxLanes: 2, batch: 3, reserve: 20 },
+  { maxLanes: 4, batch: 3, reserve: 20 },
+]
+
+/** AI 强度：场次与危机度共同决定，0.8 ~ 2.6 */
+export function aiStrengthOf(battleIndex: number, crisis: number): number {
+  return Math.max(0.8, Math.min(2.6, 0.8 + 0.05 * battleIndex + 0.35 * crisis))
+}
+
+/** 行为等级：前 2 场 T0；3~5 场 T1；6~9 场 T2；10+ 或高危机 T3 */
+export function aiTierOf(battleIndex: number, crisis: number): AiTier {
+  if (battleIndex >= 9 || crisis >= 0.35) return 3
+  if (battleIndex >= 5) return 2
+  if (battleIndex >= 2) return 1
+  return 0
+}
+
+export interface TargetOptions {
+  /** 优先资源星 */
+  preferResource?: boolean
+  /** 集火锚点（母星） */
+  focusAnchor?: boolean
+  /** 抓玩家远征后留下的空星 */
+  expedition?: ReadonlySet<number>
+}
+
 /**
  * 敌方选靶：偏好"弱、近、值钱"的星球。
  * 只做单步评估，靠出兵频率与数量形成压力。
  */
-export function pickTarget(source: Planet, planets: readonly Planet[]): Planet | null {
+export function pickTarget(
+  source: Planet,
+  planets: readonly Planet[],
+  options: TargetOptions = {},
+): Planet | null {
   let best: Planet | null = null
   let bestScore = -Infinity
 
@@ -18,9 +62,12 @@ export function pickTarget(source: Planet, planets: readonly Planet[]): Planet |
     const strength = garrisonCount(planet)
     const weakness = 1 / (1 + strength * 0.12)
     const proximity = 620 / (dist + 260)
-    const gold = planet.gold ? 1.5 : 1
+    const gold = planet.gold ? (options.preferResource ? 1.8 : 1.5) : 1
+    const resource = planet.resource && !planet.gold ? (options.preferResource ? 1.5 : 1.1) : 1
     const priority = planet.owner === OWNER.player ? 1.15 : 1
-    const score = weakness * proximity * gold * priority
+    const anchor = options.focusAnchor && planet.home ? 1.4 : 1
+    const expedition = options.expedition?.has(planet.id) ? 1.35 : 1
+    const score = weakness * proximity * gold * resource * priority * anchor * expedition
 
     if (score > bestScore) {
       bestScore = score

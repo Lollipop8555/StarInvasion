@@ -1,5 +1,6 @@
 import type { ItemDef } from './data/items'
 import type { ResourceDef } from './data/resources'
+import type { StatKey } from './data/stats'
 import type { UnitDef } from './data/units'
 
 export type Lang = 'zh' | 'en'
@@ -46,22 +47,64 @@ export interface Dict {
   mergeAction: (tier: string) => string
   mergeDone: (tier: string) => string
   cutLane: string
+  recallLane: string
   lockOn: string
   lockOff: string
   common: string
   rare: string
   epic: string
   hudLevel: string
+  hudBattle: string
   hudForce: string
   hudField: string
   hudVs: string
+  hudNeutral: string
   statusWon: string
   statusLost: string
+  statusFieldWon: string
+  statusFieldLost: string
   minimap: string
   speed: string
   pause: string
   mute: string
   langLabel: string
+  galaxyLabel: string
+  galaxyWide: string
+  fieldThis: string
+  tabLoadout: string
+  tabGalaxy: string
+  home: string
+  startBattle: string
+  viewGalaxy: string
+  nextBattlefield: string
+  fieldBalanced: string
+  fieldUnbalanced: string
+  fieldLarge: string
+  fieldNone: string
+  planets: string
+  battleNo: (n: number) => string
+  noBattles: string
+  resultWon: string
+  resultLost: string
+  resultAbandoned: string
+  records: string
+  recordsCount: (n: number) => string
+  recordsEmpty: string
+  recordHint: (fought: number, total: number) => string
+  codex: string
+  codexTabItems: string
+  codexTabShips: string
+  codexCount: (items: number, ships: number) => string
+  codexSpeed: string
+  codexProd: string
+  resultMissionWon: string
+  resultMissionLost: string
+  resultSummary: (name: string, battles: number) => string
+  backHome: string
+  legacyTitle: string
+  legacyBody: string
+  legacyOk: string
+  legacyStart: string
   startKicker: string
   startTitle: string
   startSubtitle: string
@@ -116,6 +159,7 @@ const DICT: Record<Lang, Dict> = {
     mergeAction: (tier: string) => `合并 → ${tier} 阶`,
     mergeDone: (tier: string) => `合成成功 · 已升到 ${tier} 阶`,
     cutLane: '断开管线',
+    recallLane: '撤回管线',
     lockOn: '已锁定：刷新与换关都保留',
     lockOff: '锁定：刷新与换关都保留',
     // 稀有度
@@ -124,11 +168,15 @@ const DICT: Record<Lang, Dict> = {
     epic: '史诗',
     // HUD
     hudLevel: '关卡',
+    hudBattle: '场次',
     hudForce: '兵力',
     hudField: '我方',
     hudVs: '敌方',
+    hudNeutral: '中立',
     statusWon: '星域肃清',
     statusLost: '母星失守',
+    statusFieldWon: '战场统一',
+    statusFieldLost: '战场失守',
     speed: '倍速',
     pause: '暂停',
     mute: '静音',
@@ -136,6 +184,43 @@ const DICT: Record<Lang, Dict> = {
     minimap: '战术图',
     // 其它
     langLabel: 'EN',
+    galaxyLabel: '星系',
+    galaxyWide: '全图',
+    fieldThis: '本场',
+    tabLoadout: '整备',
+    tabGalaxy: '星图',
+    home: '首页',
+    startBattle: '开始战斗',
+    viewGalaxy: '查看星图',
+    nextBattlefield: '下一战场',
+    fieldBalanced: '平衡',
+    fieldUnbalanced: '失衡',
+    fieldLarge: '大规模',
+    fieldNone: '暂无可用战场',
+    planets: '颗星',
+    battleNo: (n: number) => `第 ${n} 场`,
+    noBattles: '未开战',
+    resultWon: '通关',
+    resultLost: '失守',
+    resultAbandoned: '放弃',
+    records: '战绩',
+    recordsCount: (n: number) => `${n} 条记录`,
+    recordsEmpty: '还没有战绩，完成一局星系任务后会记录在这里',
+    recordHint: (fought: number, total: number) => `已参战 ${fought} / ${total} 颗行星`,
+    codex: '图鉴',
+    codexTabItems: '道具',
+    codexTabShips: '星舰',
+    codexCount: (items: number, ships: number) => `${items} 件道具 · ${ships} 种星舰`,
+    codexSpeed: '速度',
+    codexProd: '产能',
+    resultMissionWon: '星系任务完成',
+    resultMissionLost: '星系任务失败',
+    resultSummary: (name: string, battles: number) => `${name} · ${battles} 场`,
+    backHome: '返回首页',
+    legacyTitle: '旧存档无法继续',
+    legacyBody: '旧版进度已失效，开始新的星系任务后会自动清除。',
+    legacyOk: '知道了',
+    legacyStart: '开始星系模式',
     startKicker: 'STAR SWARM',
     startTitle: '星轨虫群',
     startSubtitle: '指挥舰队，占领宇宙',
@@ -143,7 +228,7 @@ const DICT: Record<Lang, Dict> = {
     startContinue: '继续游戏',
     startNewRun: '新游戏',
     startRestartTitle: '重新开始？',
-    startRestartBody: '当前存档会被清空',
+    startRestartBody: '当前星系会归档到战绩，并开始新的星系任务',
     startConfirm: '重新开始',
     startCancel: '取消',
   },
@@ -187,22 +272,64 @@ const DICT: Record<Lang, Dict> = {
     mergeAction: (tier: string) => `Merge → Tier ${tier}`,
     mergeDone: (tier: string) => `Merged · now tier ${tier}`,
     cutLane: 'Cut lane',
+    recallLane: 'Recall lane',
     lockOn: 'Locked: kept across rerolls and sectors',
     lockOff: 'Lock: kept across rerolls and sectors',
     common: 'Common',
     rare: 'Rare',
     epic: 'Epic',
     hudLevel: 'SEC',
+    hudBattle: 'BATTLE',
     hudForce: 'FORCE',
     hudField: 'MINE',
     hudVs: 'FOE',
+    hudNeutral: 'NEUTRAL',
     statusWon: 'SECTOR CLEAR',
     statusLost: 'HOME LOST',
+    statusFieldWon: 'FIELD CLEAR',
+    statusFieldLost: 'FIELD LOST',
     speed: 'Speed',
     pause: 'Pause',
     mute: 'Mute',
     minimap: 'Tactical',
     langLabel: '中文',
+    galaxyLabel: 'Galaxy',
+    galaxyWide: 'Galaxy',
+    fieldThis: 'Field',
+    tabLoadout: 'Loadout',
+    tabGalaxy: 'Star Map',
+    home: 'Home',
+    startBattle: 'Start Battle',
+    viewGalaxy: 'Star Map',
+    nextBattlefield: 'Next battlefield',
+    fieldBalanced: 'Balanced',
+    fieldUnbalanced: 'Unbalanced',
+    fieldLarge: 'Large',
+    fieldNone: 'No battlefield',
+    planets: 'planets',
+    battleNo: (n: number) => `Battle ${n}`,
+    noBattles: 'No battles',
+    resultWon: 'Victory',
+    resultLost: 'Defeat',
+    resultAbandoned: 'Abandoned',
+    records: 'Records',
+    recordsCount: (n: number) => `${n} runs`,
+    recordsEmpty: 'No records yet — finish a galaxy run to keep it here',
+    recordHint: (fought: number, total: number) => `${fought} / ${total} planets fought`,
+    codex: 'Codex',
+    codexTabItems: 'Items',
+    codexTabShips: 'Ships',
+    codexCount: (items: number, ships: number) => `${items} items · ${ships} ships`,
+    codexSpeed: 'Speed',
+    codexProd: 'Production',
+    resultMissionWon: 'Galaxy Secured',
+    resultMissionLost: 'Galaxy Lost',
+    resultSummary: (name: string, battles: number) => `${name} · ${battles} battles`,
+    backHome: 'Home',
+    legacyTitle: 'Old save not compatible',
+    legacyBody: 'Your previous progress can no longer be loaded. It is cleared when you start a new galaxy run.',
+    legacyOk: 'Got it',
+    legacyStart: 'Start galaxy run',
     startKicker: 'STAR SWARM',
     startTitle: 'StarSwarm',
     startSubtitle: 'Command your fleet. Conquer the universe.',
@@ -210,7 +337,7 @@ const DICT: Record<Lang, Dict> = {
     startContinue: 'Continue Run',
     startNewRun: 'New Run',
     startRestartTitle: 'Start over?',
-    startRestartBody: 'Your current run will be deleted',
+    startRestartBody: 'This galaxy will be archived to Records, then a new run starts',
     startConfirm: 'Start Over',
     startCancel: 'Cancel',
   },
@@ -268,6 +395,11 @@ export function t(): Dict {
   return DICT[current]
 }
 
+/** 场次文案：还没打过时显示「未开战」而不是「第 0 场」 */
+export function battleLabel(count: number): string {
+  return count > 0 ? DICT[current].battleNo(count) : DICT[current].noBattles
+}
+
 // ---------------------------------------------------------------- 数据文案
 
 export function unitName(def: UnitDef): string {
@@ -304,4 +436,22 @@ export function itemDesc(def: ItemDef): string {
 
 export function rarityLabel(rarity: 'common' | 'rare' | 'epic'): string {
   return DICT[current][rarity]
+}
+
+const STAT_LABEL: Record<StatKey, { zh: string; en: string }> = {
+  hp: { zh: '生命', en: 'HP' },
+  atk: { zh: '攻击', en: 'ATK' },
+  speed: { zh: '速度', en: 'Speed' },
+  atkCd: { zh: '攻速', en: 'Fire rate' },
+  range: { zh: '射程', en: 'Range' },
+  prod: { zh: '产能', en: 'Production' },
+  crit: { zh: '暴击', en: 'Crit' },
+  armor: { zh: '护甲', en: 'Armor' },
+  shield: { zh: '护盾', en: 'Shield' },
+  splitGen: { zh: '分裂代数', en: 'Splits' },
+}
+
+export function statLabel(stat: StatKey): string {
+  const label = STAT_LABEL[stat]
+  return current === 'zh' ? label.zh : label.en
 }

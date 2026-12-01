@@ -1,24 +1,33 @@
 import Phaser from 'phaser'
-import { WORLD_HEIGHT, WORLD_WIDTH } from '../constants'
+import { WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
+import { archiveRun } from '../game/records'
 import { toggleLang } from '../i18n'
-import { clearRun, loadRun } from '../store'
+import { clearRun, hasLegacyRun, loadRun } from '../store'
+import { CodexPanel } from '../ui/codex'
+import { RecordsPanel } from '../ui/records'
 import { StartPanel } from '../ui/start'
 import { COLORS } from '../view/palette'
 import { drawStars, makeStars } from '../view/starfield'
 import type { Star } from '../view/starfield'
 
-/** 开始页：纯黑星空 + 标题 + 继续/新游戏 */
+/** 开始页：纯黑星空 + 标题 + 继续/新游戏/战绩 */
 export class StartScene extends Phaser.Scene {
   private panel: StartPanel | null = null
+  private recordsPanel: RecordsPanel | null = null
+  private codexPanel: CodexPanel | null = null
   private stars: Star[] = []
   private starGfx: Phaser.GameObjects.Graphics | null = null
+  private starting = false
 
   constructor() {
     super('Start')
   }
 
   create(): void {
+    this.starting = false
     this.cameras.main.setBackgroundColor(COLORS.bg)
+    this.cameras.main.setZoom(renderScale())
+    this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
     this.stars = makeStars(180, WORLD_WIDTH, WORLD_HEIGHT)
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
@@ -28,23 +37,72 @@ export class StartScene extends Phaser.Scene {
     const run = loadRun()
     const uiRoot = document.getElementById('ui')
     if (uiRoot) {
-      this.panel = new StartPanel(uiRoot, Boolean(run), {
-        onStart: () => this.scene.start('Shop'),
-        onContinue: () => this.scene.start('Shop'),
-        onNew: () => {
-          clearRun()
-          this.scene.start('Shop')
+      this.panel = new StartPanel(
+        uiRoot,
+        Boolean(run),
+        run?.name ?? '',
+        {
+          onStart: () => this.scene.start('Shop'),
+          onContinue: () => this.scene.start('Shop'),
+          onNew: () => this.startNewRun(run),
+          onRecords: () => this.openRecords(),
+          onCodex: () => this.openCodex(),
+          onLegacyStart: () => {
+            clearRun()
+            this.scene.start('Shop')
+          },
+          onToggleLang: () => {
+            toggleLang()
+            this.panel?.render()
+          },
         },
-        onToggleLang: () => {
-          toggleLang()
-          this.panel?.render()
-        },
-      })
+        hasLegacyRun(),
+      )
     }
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.codexPanel?.destroy()
+      this.codexPanel = null
+      this.recordsPanel?.destroy()
+      this.recordsPanel = null
       this.panel?.destroy()
       this.panel = null
+    })
+  }
+
+  /** 新游戏：先把当前星系归档为“放弃”，再清空存档 */
+  private startNewRun(run: ReturnType<typeof loadRun>): void {
+    if (this.starting) return
+    this.starting = true
+    const go = (): void => {
+      clearRun()
+      this.scene.start('Shop')
+    }
+    if (run) void archiveRun(run, 'abandoned').finally(go)
+    else go()
+  }
+
+  private openRecords(): void {
+    if (this.recordsPanel) return
+    const uiRoot = document.getElementById('ui')
+    if (!uiRoot) return
+    this.recordsPanel = new RecordsPanel(uiRoot, {
+      onClose: () => {
+        this.recordsPanel?.destroy()
+        this.recordsPanel = null
+      },
+    })
+  }
+
+  private openCodex(): void {
+    if (this.codexPanel) return
+    const uiRoot = document.getElementById('ui')
+    if (!uiRoot) return
+    this.codexPanel = new CodexPanel(uiRoot, {
+      onClose: () => {
+        this.codexPanel?.destroy()
+        this.codexPanel = null
+      },
     })
   }
 

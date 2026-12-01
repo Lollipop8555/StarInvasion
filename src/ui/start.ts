@@ -4,10 +4,13 @@ export interface StartCallbacks {
   onStart(): void
   onContinue(): void
   onNew(): void
+  onRecords(): void
+  onCodex(): void
+  onLegacyStart(): void
   onToggleLang(): void
 }
 
-/** 开始页：标题 + 继续/新游戏 + 语言切换 */
+/** 开始页：标题 + 继续/新游戏 + 战绩 + 语言切换 */
 export class StartPanel {
   readonly root: HTMLDivElement
   private readonly callbacks: StartCallbacks
@@ -17,6 +20,13 @@ export class StartPanel {
   private readonly subEl: HTMLParagraphElement
   private readonly primaryBtn: HTMLButtonElement
   private readonly newBtn: HTMLButtonElement
+  private readonly recordsBtn: HTMLButtonElement
+  private readonly codexBtn: HTMLButtonElement
+  private readonly legacyEl: HTMLDivElement
+  private readonly legacyTitleEl: HTMLDivElement
+  private readonly legacyBody: HTMLDivElement
+  private readonly legacyOkEl: HTMLButtonElement
+  private readonly legacyStartEl: HTMLButtonElement
   private readonly confirmEl: HTMLDivElement
   private readonly confirmTitle: HTMLDivElement
   private readonly confirmBody: HTMLDivElement
@@ -24,10 +34,20 @@ export class StartPanel {
   private readonly confirmOk: HTMLButtonElement
   private readonly onKeyDown: (event: KeyboardEvent) => void
   private hasRun: boolean
+  private readonly runLabel: string
+  private legacyVisible: boolean
 
-  constructor(parent: HTMLElement, hasRun: boolean, callbacks: StartCallbacks) {
+  constructor(
+    parent: HTMLElement,
+    hasRun: boolean,
+    runLabel: string,
+    callbacks: StartCallbacks,
+    hasLegacy = false,
+  ) {
     this.callbacks = callbacks
     this.hasRun = hasRun
+    this.runLabel = runLabel
+    this.legacyVisible = hasLegacy
 
     this.root = document.createElement('div')
     this.root.className = 'start'
@@ -60,9 +80,43 @@ export class StartPanel {
     this.newBtn.type = 'button'
     this.newBtn.className = 'start-btn'
     this.newBtn.addEventListener('click', () => this.openConfirm())
-    actions.append(this.primaryBtn, this.newBtn)
+    this.recordsBtn = document.createElement('button')
+    this.recordsBtn.type = 'button'
+    this.recordsBtn.className = 'start-btn'
+    this.recordsBtn.addEventListener('click', () => this.callbacks.onRecords())
+    this.codexBtn = document.createElement('button')
+    this.codexBtn.type = 'button'
+    this.codexBtn.className = 'start-btn'
+    this.codexBtn.addEventListener('click', () => this.callbacks.onCodex())
+    actions.append(this.primaryBtn, this.newBtn, this.recordsBtn, this.codexBtn)
 
-    body.append(this.kickerEl, this.titleEl, this.subEl, actions)
+    // 旧版存档提示
+    this.legacyEl = document.createElement('div')
+    this.legacyEl.className = 'start-legacy'
+    const legacyTitle = document.createElement('div')
+    legacyTitle.className = 'start-legacy-title'
+    this.legacyBody = document.createElement('div')
+    this.legacyBody.className = 'start-legacy-body'
+    const legacyOk = document.createElement('button')
+    legacyOk.type = 'button'
+    legacyOk.className = 'start-legacy-ok'
+    legacyOk.addEventListener('click', () => {
+      this.legacyVisible = false
+      this.legacyEl.style.display = 'none'
+    })
+    const legacyStart = document.createElement('button')
+    legacyStart.type = 'button'
+    legacyStart.className = 'start-legacy-ok start-legacy-ok--primary'
+    legacyStart.addEventListener('click', () => this.callbacks.onLegacyStart())
+    const legacyActions = document.createElement('div')
+    legacyActions.className = 'start-legacy-actions'
+    legacyActions.append(legacyOk, legacyStart)
+    this.legacyEl.append(legacyTitle, this.legacyBody, legacyActions)
+    this.legacyTitleEl = legacyTitle
+    this.legacyOkEl = legacyOk
+    this.legacyStartEl = legacyStart
+
+    body.append(this.kickerEl, this.titleEl, this.subEl, actions, this.legacyEl)
     this.root.append(this.langBtn, body)
 
     // 新游戏确认
@@ -111,9 +165,18 @@ export class StartPanel {
     this.kickerEl.textContent = dict.startKicker
     this.titleEl.textContent = dict.startTitle
     this.subEl.textContent = dict.startSubtitle
-    this.primaryBtn.textContent = this.hasRun ? dict.startContinue : dict.startNew
+    this.primaryBtn.textContent = this.hasRun
+      ? `${dict.startContinue}${this.runLabel ? ` · ${this.runLabel}` : ''}`
+      : dict.startNew
     this.newBtn.textContent = dict.startNewRun
     this.newBtn.style.display = this.hasRun ? 'inline-flex' : 'none'
+    this.recordsBtn.textContent = dict.records
+    this.codexBtn.textContent = dict.codex
+    this.legacyTitleEl.textContent = dict.legacyTitle
+    this.legacyBody.textContent = dict.legacyBody
+    this.legacyOkEl.textContent = dict.legacyOk
+    this.legacyStartEl.textContent = dict.legacyStart
+    this.legacyEl.style.display = this.legacyVisible ? 'flex' : 'none'
     this.confirmTitle.textContent = dict.startRestartTitle
     this.confirmBody.textContent = dict.startRestartBody
     this.confirmCancel.textContent = dict.startCancel

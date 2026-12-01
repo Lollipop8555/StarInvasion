@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { WORLD_HEIGHT, WORLD_WIDTH } from '../constants'
+import { WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
 import { t, toggleLang } from '../i18n'
 import { addCard, mergeSlots, sellSlot } from '../run/roster'
 import type { ShopOffer } from '../run/shop'
@@ -8,6 +8,7 @@ import { Rng } from '../sim/rng'
 import type { UnitTypeId } from '../sim/types'
 import { loadRun, newRun, saveRun } from '../store'
 import type { RunState } from '../store'
+import { GalaxyMap } from '../ui/galaxyMap'
 import { ShopPanel, TIER_LABEL } from '../ui/shop'
 import { COLORS } from '../view/palette'
 import { drawStars, makeStars } from '../view/starfield'
@@ -15,6 +16,8 @@ import type { Star } from '../view/starfield'
 
 const EMPTY_RUN: RunState = {
   seed: 0,
+  name: '',
+  battleIndex: 0,
   level: 1,
   credits: 0,
   roster: { slots: [] },
@@ -22,6 +25,9 @@ const EMPTY_RUN: RunState = {
   rerolls: 0,
   shopLocks: [null, null, null, null],
   levelStartCredits: 0,
+  galaxy: { seed: 0, name: '', width: 0, height: 0, planets: [], sectors: [] },
+  battlefield: null,
+  result: 'running',
 }
 
 export class ShopScene extends Phaser.Scene {
@@ -31,6 +37,12 @@ export class ShopScene extends Phaser.Scene {
   private mode: 'starter' | 'shop' = 'starter'
   private stars: Star[] = []
   private starGfx: Phaser.GameObjects.Graphics | null = null
+  private galaxyMap: GalaxyMap | null = null
+  private tabsEl: HTMLDivElement | null = null
+  private tabShop: HTMLButtonElement | null = null
+  private tabGalaxy: HTMLButtonElement | null = null
+  private tabHome: HTMLButtonElement | null = null
+  private tab: 'shop' | 'galaxy' = 'shop'
 
   constructor() {
     super('Shop')
@@ -38,6 +50,8 @@ export class ShopScene extends Phaser.Scene {
 
   create(): void {
     this.cameras.main.setBackgroundColor(COLORS.bg)
+    this.cameras.main.setZoom(renderScale())
+    this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
     this.stars = makeStars(150, WORLD_WIDTH, WORLD_HEIGHT)
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
@@ -53,20 +67,31 @@ export class ShopScene extends Phaser.Scene {
       onSell: (index) => this.sell(index),
       onMerge: (index) => this.merge(index),
       onReroll: () => this.reroll(),
-      onContinue: () => this.enterBattle(),
+      onContinue: () => this.showTab('galaxy'),
       onPickStarter: (typeId) => this.pickStarter(typeId),
       onToggleLock: (index) => this.toggleLock(index),
       onToggleLang: () => this.toggleLanguage(),
     })
     this.panel.show()
 
+    if (this.run && this.mode === 'shop') this.buildCamp(uiRoot)
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.panel?.destroy()
+      this.galaxyMap?.destroy()
+      this.tabsEl?.remove()
       this.panel = null
+      this.galaxyMap = null
+      this.tabsEl = null
+      this.tabShop = null
+      this.tabGalaxy = null
+      this.tabHome = null
     })
 
     this.refreshOffers()
     this.render()
+
+    if (this.galaxyMap && this.run && this.run.battleIndex === 0) this.showTab('galaxy')
   }
 
   private refreshOffers(): void {
@@ -87,7 +112,56 @@ export class ShopScene extends Phaser.Scene {
   }
 
   private render(): void {
+    const camp = Boolean(this.run && this.mode === 'shop' && this.galaxyMap)
+    this.panel?.setContinueLabel(camp ? t().viewGalaxy : null)
     this.panel?.render(this.run ?? EMPTY_RUN, this.offers, this.mode)
+    this.tabShop && (this.tabShop.textContent = t().tabLoadout)
+    this.tabGalaxy && (this.tabGalaxy.textContent = t().tabGalaxy)
+    this.tabHome && (this.tabHome.textContent = t().home)
+    if (camp && this.tab === 'galaxy' && this.run) this.galaxyMap?.render(this.run)
+  }
+
+  /** 战后营地：整备 / 星图 两个 Tab */
+  private buildCamp(parent: HTMLElement): void {
+    this.panel?.root.classList.add('camp')
+
+    this.tabsEl = document.createElement('div')
+    this.tabsEl.className = 'camp-tabs'
+    this.tabShop = document.createElement('button')
+    this.tabShop.type = 'button'
+    this.tabShop.className = 'camp-tab'
+    this.tabShop.textContent = t().tabLoadout
+    this.tabShop.addEventListener('click', () => this.showTab('shop'))
+    this.tabGalaxy = document.createElement('button')
+    this.tabGalaxy.type = 'button'
+    this.tabGalaxy.className = 'camp-tab'
+    this.tabGalaxy.textContent = t().tabGalaxy
+    this.tabGalaxy.addEventListener('click', () => this.showTab('galaxy'))
+    this.tabHome = document.createElement('button')
+    this.tabHome.type = 'button'
+    this.tabHome.className = 'camp-tab camp-tab--home'
+    this.tabHome.textContent = t().home
+    this.tabHome.addEventListener('click', () => this.scene.start('Start'))
+    this.tabsEl.append(this.tabShop, this.tabGalaxy, this.tabHome)
+    parent.append(this.tabsEl)
+
+    this.galaxyMap = new GalaxyMap(parent, { onStart: () => this.enterBattle() })
+    this.showTab('shop')
+  }
+
+  private showTab(tab: 'shop' | 'galaxy'): void {
+    if (!this.galaxyMap) return
+    this.tab = tab
+    this.tabShop?.classList.toggle('camp-tab--active', tab === 'shop')
+    this.tabGalaxy?.classList.toggle('camp-tab--active', tab === 'galaxy')
+    if (tab === 'shop') {
+      this.panel?.show()
+      this.galaxyMap.hide()
+    } else {
+      this.panel?.hide()
+      if (this.run) this.galaxyMap.render(this.run)
+      this.galaxyMap.show()
+    }
   }
 
   private buy(offer: ShopOffer): void {
@@ -192,9 +266,7 @@ export class ShopScene extends Phaser.Scene {
     const seed = (Date.now() & 0xffffffff) >>> 0
     const run = newRun(seed, typeId)
     saveRun(run)
-    this.run = run
-    this.mode = 'shop'
-    this.enterBattle()
+    this.scene.restart()
   }
 
   private enterBattle(): void {

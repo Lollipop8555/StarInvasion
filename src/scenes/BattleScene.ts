@@ -1,17 +1,27 @@
 import Phaser from 'phaser'
 import { sfx } from '../audio/sfx'
-import { CHARGE_TIERS, GAME_WIDTH, MAX_SHIPS, TICK, WORLD_HEIGHT, WORLD_WIDTH } from '../constants'
+import { CHARGE_TIERS, MAX_SHIPS, TICK, WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
 import { levelConfig } from '../data/levels'
+import type { LevelConfig } from '../data/levels'
+import {
+  GALAXY_HEIGHT,
+  GALAXY_WIDTH,
+  applyBattleResult,
+  buildBattle,
+  missionStatus,
+  selectBattlefield,
+} from '../game/galaxy'
+import { archiveRun } from '../game/records'
 import { t } from '../i18n'
 import { creditsFor } from '../sim/economy'
 import { Battle } from '../sim/battle'
 import { distance, segmentCircleHit } from '../sim/math'
 import { garrisonCount, unitHp } from '../sim/planet'
 import { accumulate } from '../sim/resolve'
-import { createRoster, ownedTypes } from '../run/roster'
+import { ownedTypes } from '../run/roster'
 import type { Planet } from '../sim/types'
 import { OWNER } from '../sim/types'
-import { clearRun, loadRun, saveRun } from '../store'
+import { clearRun, loadRun, newRun, saveRun } from '../store'
 import type { RunState } from '../store'
 import { COLORS } from '../view/palette'
 import { Effects } from '../view/effects'
@@ -34,7 +44,7 @@ interface DragState {
   y: number
 }
 
-const MIN_ZOOM = 0.7
+const MIN_ZOOM = 0.35
 const MAX_ZOOM = 2.2
 const HIT_SCALE = 1.4
 
@@ -51,9 +61,12 @@ export class BattleScene extends Phaser.Scene {
   private hud: Hud | null = null
   private minimap: Minimap | null = null
   private wheel: UnitWheel | null = null
+  private fieldTag: HTMLDivElement | null = null
 
   private levelNumber = 1
   private run: RunState | null = null
+  private galaxyMode = false
+  private localToGalaxy: number[] = []
   private ended = false
   private finished = false
   private endTimer = 0
@@ -92,6 +105,14 @@ export class BattleScene extends Phaser.Scene {
     this.finished = false
     this.endTimer = 0
     this.accumulator = 0
+    this.uiAccumulator = 0
+    this.speed = 1
+    this.paused = false
+    this.bubbleLaneId = -1
+    this.cssPerWorld = 1
+    this.pointers.clear()
+    this.pinchDistance = 0
+    this.lastChargeTier = 1
     this.drag = null
     this.panning = false
 
@@ -100,52 +121,102 @@ export class BattleScene extends Phaser.Scene {
         this.scene.start('Shop')
         return
       }
-      // 开发用：没存档时按 URL 参数直接进关
-      this.run = {
-        seed: devSeed || 1234,
-        level: devLevel,
-        credits: 0,
-        roster: createRoster('striker'),
-        items: [],
-        rerolls: 0,
-        shopLocks: [null, null, null, null],
-        levelStartCredits: 0,
-      }
+      // 开发用：按 URL 参数进一局经典战斗
+      this.run = newRun(devSeed || 1234, 'striker')
+      this.run.level = devLevel
     }
 
-    this.levelNumber = devLevel || this.run.level
-    const seed = devSeed || this.run.seed
+    const run = this.run
+    if (!run) return
+    this.galaxyMode =
+      !devLevel && run.result === 'running' && Boolean(run.galaxy) && Boolean(run.battlefield)
+    this.levelNumber = devLevel || run.battleIndex + 1
+    this.localToGalaxy = []
+
+    let config: LevelConfig
+    let planets: Planet[] | undefined
+    let seed = devSeed || run.seed
+
+    if (this.galaxyMode && run.battlefield) {
+      const setup = buildBattle(run.galaxy, run.battlefield, run.battleIndex)
+      config = setup.config
+      planets = setup.planets
+      this.localToGalaxy = setup.localToGalaxy
+      seed = (run.seed ^ (run.battleIndex * 2654435761)) >>> 0
+    } else {
+      config = levelConfig(devLevel || run.level)
+    }
 
     this.cameras.main.setBackgroundColor(COLORS.bg)
-    this.cameras.main.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
-    this.cameras.main.setZoom(0.85)
-    this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
+    const dpr = renderScale()
+    const viewWidth = this.scale.width / dpr
+    const viewHeight = this.scale.height / dpr
 
-    this.stars = makeStars(150, WORLD_WIDTH, WORLD_HEIGHT)
+    if (planets) {
+      const xs = planets.map((planet) => planet.x)
+      const ys = planets.map((planet) => planet.y)
+      const rawMinX = Math.min(...xs)
+      const rawMaxX = Math.max(...xs)
+      const rawMinY = Math.min(...ys)
+      const rawMaxY = Math.max(...ys)
+
+      // 初始视野按战场包围盒裁切；相机边界留出更大余量，放大后仍能平移查看边缘
+      const fitPad = 180
+      const boundsPad = 520
+      this.cameras.main.setBounds(
+        rawMinX - boundsPad,
+        rawMinY - boundsPad,
+        rawMaxX - rawMinX + boundsPad * 2,
+        rawMaxY - rawMinY + boundsPad * 2,
+      )
+      const zoom = Phaser.Math.Clamp(
+        Math.min(
+          viewWidth / (rawMaxX - rawMinX + fitPad * 2),
+          viewHeight / (rawMaxY - rawMinY + fitPad * 2),
+        ),
+        MIN_ZOOM,
+        Math.min(MAX_ZOOM, 1.1),
+      )
+      this.cameras.main.setZoom(zoom * dpr)
+      this.cameras.main.centerOn((rawMinX + rawMaxX) / 2, (rawMinY + rawMaxY) / 2)
+      this.stars = makeStars(180, GALAXY_WIDTH, GALAXY_HEIGHT)
+    } else {
+      this.cameras.main.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
+      const zoom = Phaser.Math.Clamp(
+        Math.max(viewWidth / WORLD_WIDTH, viewHeight / WORLD_HEIGHT),
+        0.55,
+        1.4,
+      )
+      this.cameras.main.setZoom(zoom * dpr)
+      this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
+      this.stars = makeStars(150, WORLD_WIDTH, WORLD_HEIGHT)
+    }
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
 
-    this.battle = new Battle({ seed, level: levelConfig(this.levelNumber) })
+    this.battle = new Battle({ seed, level: config, planets, battlefield: this.galaxyMode })
     const tiers: Partial<Record<string, number>> = {}
     // 同机型可以有多架不同阶，出兵用其中最高阶
-    for (const slot of this.run.roster.slots) {
+    for (const slot of run.roster.slots) {
       const prev = tiers[slot.typeId] ?? 0
       if (slot.tier > prev) tiers[slot.typeId] = slot.tier
     }
-    this.battle.setLoadout(accumulate(this.run.items, this.run.roster.slots.length), tiers)
+    this.battle.setLoadout(accumulate(run.items, run.roster.slots.length), tiers)
 
-    const home = this.battle.planets[this.battle.homePlanetId]
-    const starter = this.run.roster.slots[0]
-    if (home && starter) {
-      home.activeType = starter.typeId
-      home.stacks = [
-        {
-          typeId: starter.typeId,
-          tier: starter.tier,
-          count: 20,
-          topHp: unitHp(starter.typeId, starter.tier),
-        },
-      ]
+    if (!this.galaxyMode) {
+      const home = this.battle.planets[this.battle.homePlanetId]
+      const starter = run.roster.slots[0]
+      if (home && starter) {
+        home.activeType = starter.typeId
+        home.stacks = [
+          {
+            typeId: starter.typeId,
+            tier: starter.tier,
+            count: 20,
+            topHp: unitHp(starter.typeId, starter.tier),
+          },
+        ]
+      }
     }
 
     this.planetRenderer = new PlanetRenderer(this, this.battle)
@@ -173,23 +244,42 @@ export class BattleScene extends Phaser.Scene {
           sfx.ui()
           this.syncControls()
         },
-      })
+      }, { battleMode: this.galaxyMode })
       this.minimap = new Minimap(uiRoot, (x, y) => this.cameras.main.centerOn(x, y))
+      if (this.galaxyMode) this.minimap.setVisible(false)
       this.wheel = new UnitWheel(uiRoot)
       this.syncControls()
+
+      // 战场标注：失衡 / 大规模
+      const field = this.galaxyMode ? this.run?.battlefield ?? null : null
+      if (field && (field.large || !field.balanced)) {
+        const labels: string[] = []
+        if (field.large) labels.push(t().fieldLarge)
+        if (!field.balanced) labels.push(t().fieldUnbalanced)
+        this.fieldTag = document.createElement('div')
+        this.fieldTag.className = 'battle-field-tag'
+        this.fieldTag.textContent = `${labels.join(' · ')} · ${field.planets.length} ${t().planets}`
+        uiRoot.append(this.fieldTag)
+      }
     }
 
     // 拆线气泡：点管线任意位置出现，再点 × 才真正断开
     const bubble = document.createElement('button')
     bubble.type = 'button'
     bubble.className = 'lane-bubble'
-    bubble.setAttribute('aria-label', t().cutLane)
+    bubble.setAttribute('aria-label', t().recallLane)
     bubble.innerHTML =
       '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 5 L13 13 M13 5 L5 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
     bubble.addEventListener('click', () => {
       const id = this.bubbleLaneId
       this.hideLaneBubble()
-      if (id >= 0 && this.battle.removeLane(id)) sfx.ui()
+      if (id >= 0) {
+        const lane = this.battle.lanes.find((item) => item.id === id && item.alive)
+        const ok = lane && this.battle.canRemoveLane(lane)
+          ? this.battle.removeLane(id)
+          : this.battle.withdrawLane(id)
+        if (ok) sfx.ui()
+      }
     })
     document.body.append(bubble)
     this.laneBubble = bubble
@@ -199,6 +289,8 @@ export class BattleScene extends Phaser.Scene {
       this.hud?.destroy()
       this.minimap?.destroy()
       this.wheel?.destroy()
+      this.fieldTag?.remove()
+      this.fieldTag = null
       this.hud = null
       this.minimap = null
       this.wheel = null
@@ -234,13 +326,15 @@ export class BattleScene extends Phaser.Scene {
     if (this.uiAccumulator >= 0.1) {
       this.uiAccumulator = 0
       this.syncHud()
-      const view = this.cameras.main.worldView
-      this.minimap?.update(this.battle, 0.1, {
-        x: view.x,
-        y: view.y,
-        w: view.width,
-        h: view.height,
-      })
+      if (!this.galaxyMode) {
+        const view = this.cameras.main.worldView
+        this.minimap?.update(this.battle, 0.1, {
+          x: view.x,
+          y: view.y,
+          w: view.width,
+          h: view.height,
+        })
+      }
     }
 
     if (this.battle.status !== 'running' && !this.ended) {
@@ -266,6 +360,50 @@ export class BattleScene extends Phaser.Scene {
     const run = this.run
     if (!run) return
 
+    if (this.galaxyMode) {
+      applyBattleResult(run.galaxy, this.localToGalaxy, this.battle.planets)
+
+      if (this.battle.status === 'won') {
+        const captured = this.battle.planets.filter((planet) => planet.owner === OWNER.player).length
+        const gold = this.battle.planets.filter(
+          (planet) => planet.owner === OWNER.player && planet.gold,
+        ).length
+        run.credits += creditsFor(captured, this.battle.time, gold)
+      }
+
+      run.battleIndex += 1
+      run.level = run.battleIndex + 1
+      run.rerolls = 0
+      run.levelStartCredits = run.credits
+      run.result = missionStatus(run.galaxy)
+
+      if (run.result !== 'running') {
+        // 任务结束：归档战绩并进入结算页
+        const result = run.result
+        void archiveRun(run, result)
+          .then((record) => {
+            clearRun()
+            this.scene.start('Result', { record })
+          })
+          .catch(() => {
+            clearRun()
+            this.scene.start('Start')
+          })
+        return
+      }
+
+      run.battlefield = selectBattlefield(run.galaxy, run.battleIndex)
+      if (!run.battlefield) {
+        clearRun()
+        this.scene.start('Start')
+        return
+      }
+      saveRun(run)
+      this.scene.start('Shop')
+      return
+    }
+
+    // 经典模式
     if (this.battle.status === 'won') {
       const captured = this.battle.planets.filter((planet) => planet.owner === OWNER.player).length
       const gold = this.battle.planets.filter(
@@ -286,12 +424,13 @@ export class BattleScene extends Phaser.Scene {
   // ------------------------------------------------------------ 渲染
 
   private renderWorld(): void {
-    this.cssPerWorld = this.cameras.main.zoom * (this.scale.displaySize.width / GAME_WIDTH)
+    const displayWidth = this.scale.displaySize.width
+    this.cssPerWorld = this.cameras.main.zoom * (displayWidth / Math.max(1, this.scale.width))
     this.planetRenderer.sync(this.battle, this.cssPerWorld, this.time.now / 1000)
     this.zoneRenderer.sync(this.battle)
     this.laneRenderer.sync(this.battle)
     this.shipRenderer.sync(this.battle)
-    this.minimap?.setVisible(this.cameras.main.zoom > 0.95)
+    if (!this.galaxyMode) this.minimap?.setVisible(this.cameras.main.zoom > 0.95)
   }
 
   private handleEvents(): void {
@@ -416,7 +555,7 @@ export class BattleScene extends Phaser.Scene {
       (_p: Phaser.Input.Pointer, _over: unknown, _dx: number, dy: number) => {
         const camera = this.cameras.main
         const factor = dy > 0 ? 0.9 : 1.1
-        camera.setZoom(Phaser.Math.Clamp(camera.zoom * factor, MIN_ZOOM, MAX_ZOOM))
+        camera.setZoom(Phaser.Math.Clamp(camera.zoom * factor, MIN_ZOOM * renderScale(), MAX_ZOOM * renderScale()))
       },
     )
   }
@@ -456,7 +595,7 @@ export class BattleScene extends Phaser.Scene {
     // 点管线任意位置：能拆就弹出气泡 ×；交战/对外航线点击无反应
     const lane = this.battle.laneAt(point.x, point.y, 26, OWNER.player)
     if (lane) {
-      if (this.battle.canRemoveLane(lane)) this.showLaneBubble(lane.id, point.x, point.y)
+      if (this.battle.canRemoveLane(lane) || this.battle.canRecallLane(lane)) this.showLaneBubble(lane.id, point.x, point.y)
       return
     }
 
@@ -475,7 +614,7 @@ export class BattleScene extends Phaser.Scene {
       if (this.pinchDistance > 0 && distance > 0) {
         const camera = this.cameras.main
         camera.setZoom(
-          Phaser.Math.Clamp(camera.zoom * (distance / this.pinchDistance), MIN_ZOOM, MAX_ZOOM),
+          Phaser.Math.Clamp(camera.zoom * (distance / this.pinchDistance), MIN_ZOOM * renderScale(), MAX_ZOOM * renderScale()),
         )
       }
       this.pinchDistance = distance

@@ -43,6 +43,11 @@ export interface HudCallbacks {
   onMute(): void
 }
 
+export interface HudOptions {
+  /** 银河模式：场次标签与战场状态文案 */
+  battleMode?: boolean
+}
+
 /** 顶栏：关卡 / 兵力对比 / 战场占用 / 控制 */
 export class Hud {
   readonly root: HTMLDivElement
@@ -57,15 +62,17 @@ export class Hud {
   private readonly speedBtn: HTMLButtonElement
   private readonly pauseBtn: HTMLButtonElement
   private readonly muteBtn: HTMLButtonElement
+  private readonly battleMode: boolean
   private lastKey = ''
 
-  constructor(parent: HTMLElement, callbacks: HudCallbacks) {
+  constructor(parent: HTMLElement, callbacks: HudCallbacks, options: HudOptions = {}) {
     this.root = el('div', 'hud panel')
+    this.battleMode = options.battleMode === true
 
     // 关卡
     const idCell = el('div', 'hud-cell')
     const level = el('div', 'hud-level')
-    level.append(el('span', 'hud-tag', t().hudLevel))
+    level.append(el('span', 'hud-tag', this.battleMode ? t().hudBattle : t().hudLevel))
     this.levelEl = el('span', '', '01')
     level.append(this.levelEl)
     idCell.append(level)
@@ -140,7 +147,15 @@ export class Hud {
       this.statusEl.style.display = 'none'
     } else {
       this.statusEl.style.display = 'flex'
-      this.statusEl.textContent = state.status === 'won' ? t().statusWon : t().statusLost
+      const won = state.status === 'won'
+      const label = this.battleMode
+        ? won
+          ? t().statusFieldWon
+          : t().statusFieldLost
+        : won
+          ? t().statusWon
+          : t().statusLost
+      this.statusEl.textContent = label
       this.statusEl.className = `hud-status hud-status--${state.status}`
     }
   }

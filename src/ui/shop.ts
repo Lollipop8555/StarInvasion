@@ -130,6 +130,7 @@ export class ShopPanel {
   private readonly callbacks: ShopCallbacks
   private offers: ShopOffer[] = []
   private mode: 'starter' | 'shop' = 'starter'
+  private continueLabel: string | null = null
   private run: RunState | null = null
   private detailOpen = false
 
@@ -375,6 +376,10 @@ export class ShopPanel {
     parent.append(this.root)
   }
 
+  setContinueLabel(label: string | null): void {
+    this.continueLabel = label
+  }
+
   show(): void {
     this.root.style.display = 'flex'
   }
@@ -425,7 +430,7 @@ export class ShopPanel {
 
     if (mode === 'starter') return
 
-    this.continueBtn.textContent = t().enterLevel(run.level)
+    this.continueBtn.textContent = this.continueLabel ?? t().enterLevel(run.level)
     this.rerollBtn.textContent = `${t().reroll} · ${rerollPrice(run.rerolls)}`
     this.rerollBtn.disabled = run.credits < rerollPrice(run.rerolls)
 

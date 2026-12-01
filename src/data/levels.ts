@@ -8,6 +8,8 @@ export interface LevelConfig {
   cap: number
   /** AI 强度 0.8 ~ 1.6 */
   ai: number
+  /** AI 行为等级 0~3；经典模式不填则按关卡推导 */
+  tier?: number
 }
 
 export const LEVELS: readonly LevelConfig[] = [

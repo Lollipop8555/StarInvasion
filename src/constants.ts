@@ -1,6 +1,12 @@
 export const GAME_WIDTH = 1280
 export const GAME_HEIGHT = 720
 
+/** 高分屏渲染倍率：画布按设备像素绘制，避免被浏览器放大后发虚 */
+export function renderScale(): number {
+  if (typeof window === 'undefined') return 1
+  return Math.min(2, window.devicePixelRatio || 1)
+}
+
 /** 世界比视口大，靠相机缩放/平移查看局部 */
 export const WORLD_WIDTH = 1600
 export const WORLD_HEIGHT = 900
