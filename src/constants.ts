@@ -1,0 +1,31 @@
+export const GAME_WIDTH = 1280
+export const GAME_HEIGHT = 720
+
+/** 世界比视口大，靠相机缩放/平移查看局部 */
+export const WORLD_WIDTH = 1600
+export const WORLD_HEIGHT = 900
+
+/** 战场外圈：进入即允许交战 */
+export const ZONE_RADIUS = 140
+/** 星球最小间距，必须 >= 2 * ZONE_RADIUS */
+export const MIN_PLANET_DIST = 290
+
+export const MAX_SHIPS = 600
+export const TICK = 1 / 60
+
+/** 管线基础发射间隔（秒） */
+export const LANE_INTERVAL = 0.35
+/** 管线在途容量的每船占位长度（像素） */
+export const LANE_SHIP_SPACING = 6
+export const LANE_CAPACITY_MIN = 12
+export const LANE_CAPACITY_MAX = 160
+
+/** 蓄力档位：秒 → batch */
+export const CHARGE_TIERS: ReadonlyArray<{ at: number; batch: number }> = [
+  { at: 0.3, batch: 2 },
+  { at: 0.6, batch: 3 },
+  { at: 1.0, batch: 5 },
+]
+
+/** 自动防御出兵速率（艘/秒） */
+export const AUTO_DEFENSE_RATE = 7

@@ -1,0 +1,161 @@
+import { RESOURCES } from '../data/resources'
+import { WORLD_HEIGHT, WORLD_WIDTH } from '../constants'
+import { t } from '../i18n'
+import type { Battle } from '../sim/battle'
+import { ownerColor } from '../view/palette'
+
+const WIDTH = 196
+const HEIGHT = Math.round((WIDTH * WORLD_HEIGHT) / WORLD_WIDTH)
+const SCALE_X = WIDTH / WORLD_WIDTH
+const SCALE_Y = HEIGHT / WORLD_HEIGHT
+
+export interface ViewRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** 右下角战术图：星球色点、管线、相机视野框 */
+export class Minimap {
+  readonly root: HTMLDivElement
+  private readonly canvas: HTMLCanvasElement
+  private readonly ctx: CanvasRenderingContext2D
+  private readonly coordEl: HTMLSpanElement
+  private accumulator = 0
+
+  constructor(parent: HTMLElement, onJump: (x: number, y: number) => void) {
+    this.root = document.createElement('div')
+    this.root.className = 'minimap panel'
+
+    const head = document.createElement('div')
+    head.className = 'minimap-head'
+    const label = document.createElement('span')
+    label.className = 'minimap-title'
+    label.textContent = t().minimap
+    this.coordEl = document.createElement('span')
+    this.coordEl.className = 'minimap-count'
+    this.coordEl.textContent = '—'
+    head.append(label, this.coordEl)
+
+    this.canvas = document.createElement('canvas')
+    this.canvas.width = WIDTH
+    this.canvas.height = HEIGHT
+
+    this.root.append(head, this.canvas)
+    parent.append(this.root)
+
+    const ctx = this.canvas.getContext('2d')
+    if (!ctx) throw new Error('minimap: 2d context unavailable')
+    this.ctx = ctx
+
+    this.canvas.addEventListener('pointerdown', (event) => {
+      const rect = this.canvas.getBoundingClientRect()
+      const x = ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH
+      const y = ((event.clientY - rect.top) / rect.height) * WORLD_HEIGHT
+      onJump(x, y)
+    })
+  }
+
+  setVisible(visible: boolean): void {
+    this.root.style.display = visible ? 'block' : 'none'
+  }
+
+  update(battle: Battle, dt: number, view?: ViewRect): void {
+    if (this.root.style.display === 'none') return
+    this.accumulator += dt
+    if (this.accumulator < 0.1) return
+    this.accumulator = 0
+
+    const ctx = this.ctx
+    ctx.clearRect(0, 0, WIDTH, HEIGHT)
+
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, WIDTH, HEIGHT)
+
+    // 网格
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
+    ctx.lineWidth = 1
+    for (let i = 1; i < 4; i++) {
+      const x = (WIDTH / 4) * i
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, HEIGHT)
+      ctx.stroke()
+    }
+    for (let i = 1; i < 3; i++) {
+      const y = (HEIGHT / 3) * i
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(WIDTH, y)
+      ctx.stroke()
+    }
+
+    // 管线
+    for (const lane of battle.lanes) {
+      if (!lane.alive) continue
+      const from = battle.planets[lane.a]
+      const to = battle.planets[lane.b]
+      if (!from || !to) continue
+      const owner = lane.ownerAB ?? lane.ownerBA ?? 0
+      ctx.strokeStyle = owner === 0 ? 'rgba(155, 216, 242, 0.5)' : 'rgba(247, 168, 184, 0.5)'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(from.x * SCALE_X, from.y * SCALE_Y)
+      ctx.lineTo(to.x * SCALE_X, to.y * SCALE_Y)
+      ctx.stroke()
+    }
+
+    // 星球：颜色永远按归属，金矿星只画得更大
+    for (const planet of battle.planets) {
+      const color = ownerColor(planet.owner)
+      const hex = `#${color.toString(16).padStart(6, '0')}`
+      const x = planet.x * SCALE_X
+      const y = planet.y * SCALE_Y
+
+      ctx.fillStyle = hex
+      ctx.beginPath()
+      ctx.arc(x, y, planet.gold ? 3.6 : 2.8, 0, Math.PI * 2)
+      ctx.fill()
+
+      if (planet.resource) {
+        ctx.strokeStyle = RESOURCES[planet.resource].css
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.arc(x, y, planet.gold ? 5.2 : 4.4, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+
+      if (planet.owner === 0) {
+        ctx.strokeStyle = hex
+        ctx.globalAlpha = 0.45
+        ctx.beginPath()
+        ctx.arc(x, y, 5, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.globalAlpha = 1
+      }
+    }
+
+    // 相机视野
+    if (view) {
+      ctx.strokeStyle = 'rgba(246, 242, 234, 0.35)'
+      ctx.lineWidth = 1
+      ctx.strokeRect(
+        view.x * SCALE_X,
+        view.y * SCALE_Y,
+        Math.max(4, view.w * SCALE_X),
+        Math.max(4, view.h * SCALE_Y),
+      )
+    }
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+    ctx.strokeRect(0.5, 0.5, WIDTH - 1, HEIGHT - 1)
+
+    const owned = battle.planets.filter((planet) => planet.owner === 0).length
+    this.coordEl.textContent = `${owned}/${battle.planets.length}`
+  }
+
+  destroy(): void {
+    this.root.remove()
+  }
+}

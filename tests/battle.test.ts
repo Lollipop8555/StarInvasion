@@ -1,0 +1,519 @@
+import { describe, expect, it } from 'vitest'
+import { LEVELS } from '../src/data/levels'
+import { Battle } from '../src/sim/battle'
+import { garrisonCount } from '../src/sim/planet'
+import { OWNER } from '../src/sim/types'
+
+function makeBattle(seed = 1, level = 1): Battle {
+  return new Battle({ seed, level: LEVELS[level - 1]! })
+}
+
+/** 战场计数不变量：占用数 == 场内该阵营飞船数，且回巢子体已离场 */
+function assertCountsConsistent(battle: Battle): void {
+  for (const zone of battle.zones) {
+    for (const owner of [0, 1] as const) {
+      let count = 0
+      for (const id of zone.ships) {
+        const ship = battle.ships[id]
+        if (ship && ship.alive && ship.owner === owner) count += 1
+      }
+      expect(zone.occupancy[owner]).toBe(count)
+    }
+  }
+
+  for (const ship of battle.ships) {
+    if (!ship.alive) continue
+    // 回巢途中不该再挂在某个战场名下
+    if (ship.state === 'return') expect(ship.zoneId).toBe(-1)
+  }
+}
+
+describe('Battle 生命周期', () => {
+  it('初始状态正确：只有玩家和敌方产出', () => {
+    const battle = makeBattle()
+    expect(battle.status).toBe('running')
+    const home = battle.planets[battle.homePlanetId]!
+    expect(home.owner).toBe(OWNER.player)
+  })
+
+  it('不操作时星球按产能增加驻军', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const before = garrisonCount(home)
+    for (let i = 0; i < 120; i++) battle.step(1 / 60)
+    expect(garrisonCount(home)).toBeGreaterThan(before)
+  })
+
+  it('只要攻击管线还在，守军就留在场上不撤回', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [{ typeId: 'striker', tier: 1, count: 40, topHp: 100 }]
+
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    // 用极高驻军把敌星固定住，避免它在观察窗口内被攻陷、导致"管线还在"的前提失效
+    enemy.stacks = [{ typeId: 'striker', tier: 1, count: 100000, topHp: 100 }]
+
+    battle.addLane(home.id, enemy.id, 5)
+
+    let sawDefenders = false
+    for (let i = 0; i < 60 * 30; i++) {
+      battle.step(1 / 60)
+      if (battle.zones[enemy.id]!.occupancy[OWNER.enemy] > 0) {
+        sawDefenders = true
+        break
+      }
+    }
+    expect(sawDefenders).toBe(true)
+
+    // 抽干进攻方驻军，让管线空转——但线仍然连着
+    home.stacks.length = 0
+    for (let i = 0; i < 60 * 12; i++) battle.step(1 / 60)
+
+    expect(battle.zones[enemy.id]!.threatened).toBe(true)
+    expect(battle.zones[enemy.id]!.occupancy[OWNER.enemy]).toBeGreaterThan(0)
+  })
+
+  it('线断之后不再标记为受威胁', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [{ typeId: 'striker', tier: 1, count: 10, topHp: 100 }]
+
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    enemy.stacks = [{ typeId: 'striker', tier: 1, count: 300, topHp: 100 }]
+
+    const lane = battle.addLane(home.id, enemy.id, 5)!
+    for (let i = 0; i < 60 * 6; i++) battle.step(1 / 60)
+    expect(battle.zones[enemy.id]!.threatened).toBe(true)
+
+    // 对外走廊不允许手动拆，这里直接让它失效来验证后续行为
+    lane.alive = false
+    home.stacks.length = 0
+    for (let i = 0; i < 60 * 10; i++) battle.step(1 / 60)
+
+    expect(battle.zones[enemy.id]!.threatened).toBe(false)
+  })
+
+  it('守军待命时不会误伤自己的星球', () => {
+    const battle = new Battle({ seed: 5, level: LEVELS[2]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [{ typeId: 'striker', tier: 1, count: 5, topHp: 100 }]
+
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    enemy.stacks = [{ typeId: 'striker', tier: 1, count: 100, topHp: 100 }]
+
+    battle.addLane(home.id, enemy.id, 5)
+    for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
+
+    // 进攻方已被抽干，场上只剩待命守军；清掉仍在交火的进攻舰，避免守军换血影响计数
+    home.stacks.length = 0
+    const internals = battle as unknown as { despawn(ship: unknown): void }
+    for (const ship of battle.ships) {
+      if (ship.alive && ship.owner === OWNER.player) internals.despawn(ship)
+    }
+    const before = garrisonCount(enemy)
+    expect(battle.zones[enemy.id]!.occupancy[OWNER.enemy]).toBeGreaterThan(0)
+
+    for (let i = 0; i < 60 * 6; i++) battle.step(1 / 60)
+
+    // 只允许自然产出增加，不允许被自己人打掉
+    expect(garrisonCount(enemy)).toBeGreaterThanOrEqual(before)
+    expect(enemy.owner).toBe(OWNER.enemy)
+  })
+
+  it('建线后会出兵并飞向目标', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const target = battle.planets.find((p) => p.id !== home.id)!
+    const lane = battle.addLane(home.id, target.id, 1)
+    expect(lane).not.toBeNull()
+
+    for (let i = 0; i < 60; i++) battle.step(1 / 60)
+    const alive = battle.ships.filter((s) => s.alive)
+    expect(alive.length).toBeGreaterThan(0)
+    expect(lane!.inFlight).toBeGreaterThan(0)
+  })
+
+  it('伤害不会产生 NaN', () => {
+    const battle = makeBattle(5, 2)
+    const home = battle.planets[battle.homePlanetId]!
+    const target = battle.planets.find((p) => p.owner === OWNER.enemy)!
+    battle.addLane(home.id, target.id, 3)
+    for (let i = 0; i < 1200; i++) {
+      battle.step(1 / 60)
+      for (const ship of battle.ships) {
+        if (!ship.alive) continue
+        expect(Number.isFinite(ship.x)).toBe(true)
+        expect(Number.isFinite(ship.y)).toBe(true)
+        expect(Number.isFinite(ship.hp)).toBe(true)
+      }
+      for (const planet of battle.planets) {
+        for (const stack of planet.stacks) {
+          expect(stack.count).toBeGreaterThan(0)
+        }
+      }
+    }
+  })
+
+  it('整个过程中战场占用计数始终与实际飞船一致', () => {
+    const battle = makeBattle(11, 3)
+    const home = battle.planets[battle.homePlanetId]!
+    const enemies = battle.planets.filter((p) => p.owner === OWNER.enemy)
+    for (const enemy of enemies) battle.addLane(home.id, enemy.id, 3)
+
+    for (let i = 0; i < 1800; i++) {
+      battle.step(1 / 60)
+      assertCountsConsistent(battle)
+    }
+  })
+
+  it('母星被占但还有其他星球时不算输', () => {
+    const battle = new Battle({ seed: 3, level: LEVELS[2]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+
+    // 只保留一颗其他己方星球：把开局自带的额外蓝星都交回红方
+    const others = battle.planets.filter((p) => p.owner === OWNER.player && p.id !== home.id)
+    const other = battle.planets.find((p) => p.owner === OWNER.neutral)!
+    other.owner = OWNER.player
+    for (const planet of others) planet.owner = OWNER.enemy
+
+    // 母星失守
+    home.owner = OWNER.enemy
+    battle.step(1 / 60)
+
+    expect(battle.status).toBe('running')
+    expect(battle.planets.filter((p) => p.owner === OWNER.player)).toHaveLength(1)
+  })
+
+  it('丢掉所有星球才算输', () => {
+    const battle = new Battle({ seed: 3, level: LEVELS[2]!, ai: false })
+    for (const planet of battle.planets) {
+      if (planet.owner === OWNER.player) planet.owner = OWNER.enemy
+    }
+    battle.step(1 / 60)
+    expect(battle.status).toBe('lost')
+  })
+
+  it('所有敌方星球归零后判定胜利', () => {
+    const battle = makeBattle(3, 1)
+    for (const planet of battle.planets) {
+      if (planet.owner === OWNER.enemy) {
+        planet.stacks.length = 0
+        planet.lastAttacker = OWNER.player
+      }
+    }
+    battle.step(1 / 60)
+    expect(battle.status).toBe('won')
+  })
+
+  it('驻军打空但守军还在场时不算占领', () => {
+    const battle = makeBattle(3, 1)
+    const enemy = battle.planets.find((p) => p.owner === OWNER.enemy)!
+    const zone = battle.zones[enemy.id]!
+    enemy.stacks.length = 0
+    enemy.lastAttacker = OWNER.player
+
+    const defender = battle.ships[0]!
+    defender.id = 0
+    defender.alive = true
+    defender.owner = OWNER.enemy
+    defender.hp = 100
+    defender.zoneId = enemy.id
+    defender.state = 'fight'
+    zone.ships.push(defender.id)
+    zone.occupancy[OWNER.enemy] = 1
+
+    battle.step(1 / 60)
+    expect(enemy.owner).toBe(OWNER.enemy)
+
+    defender.alive = false
+    zone.ships.length = 0
+    zone.occupancy[OWNER.enemy] = 0
+    battle.step(1 / 60)
+    expect(enemy.owner).toBe(OWNER.player)
+  })
+})
+
+describe('管线规则', () => {
+  it('同向去重：重复拖拽只提升 batch', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const target = battle.planets.find((p) => p.id !== home.id)!
+
+    const first = battle.addLane(home.id, target.id, 1)
+    const second = battle.addLane(home.id, target.id, 5)
+
+    expect(battle.lanes.filter((l) => l.alive)).toHaveLength(1)
+    expect(second!.id).toBe(first!.id)
+    expect(second!.batchAB).toBe(5)
+  })
+
+  it('两颗星球之间只有一条走廊，反向拖拽是开一条反向输送', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const other = battle.planets.find((p) => p.id !== home.id)!
+    other.owner = OWNER.player
+
+    const lane = battle.addLane(home.id, other.id, 1)!
+    const back = battle.addLane(other.id, home.id, 3)!
+
+    expect(back.id).toBe(lane.id)
+    expect(battle.lanes.filter((l) => l.alive)).toHaveLength(1)
+    // 两个方向各有一条输送，共用同一条走廊
+    expect(lane.ownerAB).toBe(OWNER.player)
+    expect(lane.ownerBA).toBe(OWNER.player)
+    expect(lane.batchAB).toBe(1)
+    expect(lane.batchBA).toBe(3)
+  })
+
+  it('同向重复连线只提升 batch，不新增线', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const target = battle.planets.find((p) => p.id !== home.id)!
+
+    battle.addLane(home.id, target.id, 1)
+    battle.addLane(home.id, target.id, 5)
+    battle.addLane(home.id, target.id, 2)
+
+    const lanes = battle.lanes.filter((lane) => lane.alive)
+    expect(lanes).toHaveLength(1)
+    expect(lanes[0]!.batchAB).toBe(5)
+  })
+
+  it('玩家可以拆掉自己的管线（两端同属一方）', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const other = battle.planets.find((p) => p.id !== home.id)!
+    other.owner = OWNER.player
+
+    const lane = battle.addLane(home.id, other.id, 1)!
+    expect(battle.canRemoveLane(lane)).toBe(true)
+    expect(battle.removeLane(lane.id)).toBe(true)
+    expect(lane.alive).toBe(false)
+  })
+
+  it('敌方管线不能被玩家拆掉', () => {
+    const battle = makeBattle(9, 3)
+    for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
+
+    const enemyLane = battle.lanes.find((lane) => lane.alive && lane.ownerAB === OWNER.enemy)
+    expect(enemyLane).toBeDefined()
+
+    battle.removeLane(enemyLane!.id)
+    expect(enemyLane!.alive).toBe(true)
+  })
+
+  it('对外航线（两端归属不同）不能断开', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const target = battle.planets.find((p) => p.owner !== home.owner)!
+
+    const lane = battle.addLane(home.id, target.id, 1)!
+    expect(battle.canRemoveLane(lane)).toBe(false)
+
+    expect(battle.removeLane(lane.id)).toBe(false)
+    expect(lane.alive).toBe(true)
+  })
+
+  it('laneAt 只会命中自己的线', () => {
+    const battle = makeBattle(9, 3)
+    for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
+
+    const enemyLane = battle.lanes.find((lane) => lane.alive && lane.ownerAB === OWNER.enemy)
+    if (!enemyLane) return
+
+    const from = battle.planets[enemyLane.a]!
+    const to = battle.planets[enemyLane.b]!
+    const mx = (from.x + to.x) / 2
+    const my = (from.y + to.y) / 2
+
+    expect(battle.laneAt(mx, my, 22, OWNER.player)).toBeNull()
+    expect(battle.laneAt(mx, my, 22, OWNER.enemy)?.id).toBe(enemyLane.id)
+  })
+
+  it('管线容量随路程增长', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const far = battle.planets
+      .filter((p) => p.id !== home.id)
+      .sort((a, b) => Math.hypot(b.x - home.x, b.y - home.y) - Math.hypot(a.x - home.x, a.y - home.y))[0]!
+    const lane = battle.addLane(home.id, far.id, 1)!
+    expect(lane.capacity).toBe(Math.max(12, Math.min(160, Math.floor(lane.len / 6))))
+  })
+
+  it('守军清场后会自动沿敌方管线反击并打下源头', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [{ typeId: 'striker', tier: 1, count: 80, topHp: 100 }]
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    enemy.stacks = [{ typeId: 'striker', tier: 1, count: 2, topHp: 100 }]
+
+    // 测试里直接开一条敌方管线：源星是敌方，指向玩家母星
+    const internals = battle as unknown as {
+      addLaneFor(
+        owner: number,
+        from: number,
+        to: number,
+        batch: number,
+      ): { ownerBA: number | null; batchBA: number } | null
+    }
+    const lane = internals.addLaneFor(OWNER.enemy, enemy.id, home.id, 1)
+    expect(lane).not.toBeNull()
+
+    let sawCounter = false
+    let maxBatch = 0
+    for (let i = 0; i < 60 * 40 && battle.status === 'running'; i++) {
+      battle.step(1 / 60)
+      if (lane && lane.ownerBA === OWNER.player) {
+        sawCounter = true
+        maxBatch = Math.max(maxBatch, lane.batchBA)
+      }
+    }
+
+    expect(sawCounter).toBe(true)
+    expect(maxBatch).toBeGreaterThanOrEqual(2)
+    expect(battle.planets[enemy.id]!.owner).toBe(OWNER.player)
+  })
+
+  it('行军中的蜂群在攻击范围内就会分裂，不用等进战场', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    home.stacks = [{ typeId: 'drone', tier: 1, count: 120, topHp: 100 }]
+    enemy.stacks = [{ typeId: 'striker', tier: 1, count: 60, topHp: 100 }]
+
+    const internals = battle as unknown as {
+      addLaneFor(owner: number, from: number, to: number, batch: number): unknown
+    }
+    battle.addLane(home.id, enemy.id, 2)
+    internals.addLaneFor(OWNER.enemy, enemy.id, home.id, 2)
+
+    let sawFieldSplit = false
+    for (let i = 0; i < 60 * 25 && battle.status === 'running'; i++) {
+      battle.step(1 / 60)
+      for (const ship of battle.ships) {
+        // 子体仍在行军、且不属于任何战场 = 在走廊里分裂出来的
+        if (ship.alive && ship.gen === 1 && ship.zoneId === -1 && ship.state === 'travel') {
+          sawFieldSplit = true
+          break
+        }
+      }
+      if (sawFieldSplit) break
+    }
+
+    expect(sawFieldSplit).toBe(true)
+  })
+
+  it('不同航道上的舰船不会互相锁定', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    home.stacks = [{ typeId: 'drone', tier: 1, count: 80, topHp: 100 }]
+    enemy.stacks = [{ typeId: 'striker', tier: 1, count: 80, topHp: 100 }]
+
+    const internals = battle as unknown as {
+      addLaneFor(owner: number, from: number, to: number, batch: number): unknown
+    }
+    battle.addLane(home.id, enemy.id, 2)
+    internals.addLaneFor(OWNER.enemy, enemy.id, home.id, 2)
+
+    for (let i = 0; i < 60 * 25 && battle.status === 'running'; i++) {
+      battle.step(1 / 60)
+      for (const ship of battle.ships) {
+        if (!ship.alive || ship.targetShip < 0) continue
+        const target = battle.ships[ship.targetShip]
+        if (!target || !target.alive) continue
+        // 只要双方都还在走廊里，就必须是同一条走廊
+        if (ship.laneId >= 0 && target.laneId >= 0) {
+          expect(ship.laneId).toBe(target.laneId)
+        }
+      }
+    }
+  })
+
+  it('己方星球上的舰船离得太远会先归位，不会冻在圈外', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+
+    const internals = battle as unknown as {
+      spawnShip(
+        owner: number,
+        typeId: 'striker',
+        tier: number,
+        x: number,
+        y: number,
+        targetPlanet: number,
+        originPlanet: number,
+        laneId: number,
+      ): { id: number; x: number; y: number; state: string; zoneId: number; targetShip: number; vx: number; vy: number } | null
+    }
+    const x = Math.min(home.x + home.r + 260, 1580)
+    const ship = internals.spawnShip(OWNER.player, 'striker', 1, x, home.y, home.id, home.id, -1)
+    expect(ship).not.toBeNull()
+    if (!ship) return
+
+    ship.state = 'fight'
+    ship.zoneId = home.id
+    battle.zones[home.id]!.ships.push(ship.id)
+    battle.zones[home.id]!.occupancy[OWNER.player] += 1
+
+    const before = Math.hypot(ship.x - home.x, ship.y - home.y)
+    for (let i = 0; i < 60; i++) battle.step(1 / 60)
+    const after = Math.hypot(ship.x - home.x, ship.y - home.y)
+
+    expect(after).toBeLessThan(before)
+  })
+
+  it('资源星加成只对当前拥有者生效，易主后消失', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    const internals = battle as unknown as {
+      spawnShip(
+        owner: number,
+        typeId: 'striker',
+        tier: number,
+        x: number,
+        y: number,
+        targetPlanet: number,
+        originPlanet: number,
+        laneId: number,
+      ): { maxHp: number; atk: number } | null
+    }
+    const spawn = (): { maxHp: number; atk: number } =>
+      internals.spawnShip(OWNER.player, 'striker', 1, home.x, home.y, home.id, home.id, -1)!
+
+    // 清掉生成时随机分配的资源星，避免额外加成干扰断言
+    for (const planet of battle.planets) planet.resource = null
+
+    const plain = spawn()
+    home.resource = 'crystal'
+    const boosted = spawn()
+    expect(boosted.maxHp).toBe(Math.round(plain.maxHp * 1.12))
+
+    // 母星易主后玩家失去资源加成
+    home.owner = OWNER.enemy
+    const lost = spawn()
+    expect(lost.maxHp).toBe(plain.maxHp)
+  })
+
+  it('金矿资源星提升拥有者产能', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
+    for (const planet of battle.planets) planet.baseProd = 0
+    const home = battle.planets[battle.homePlanetId]!
+    home.baseProd = 1
+    home.resource = 'gold'
+
+    for (let i = 0; i < 30; i++) battle.step(1 / 60)
+    expect(home.prodAcc).toBeCloseTo(0.75, 2)
+  })
+
+  it('源星球易主后管线销毁', () => {
+    const battle = makeBattle()
+    const home = battle.planets[battle.homePlanetId]!
+    const target = battle.planets.find((p) => p.id !== home.id)!
+    const lane = battle.addLane(home.id, target.id, 1)!
+
+    home.owner = OWNER.enemy
+    battle.step(1 / 60)
+    expect(lane.alive).toBe(false)
+  })
+})
