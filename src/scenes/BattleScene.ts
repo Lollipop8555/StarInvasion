@@ -25,6 +25,7 @@ import { clearRun, loadRun, newRun, saveRun } from '../store'
 import type { RunState } from '../store'
 import { COLORS } from '../view/palette'
 import { Effects } from '../view/effects'
+import { fitZoomFor } from '../view/framing'
 import { drawStars, makeStars } from '../view/starfield'
 import type { Star } from '../view/starfield'
 import { LaneRenderer } from '../view/LaneRenderer'
@@ -33,6 +34,7 @@ import { ShipRenderer } from '../view/ShipRenderer'
 import { ZoneRenderer } from '../view/ZoneRenderer'
 import { Hud } from '../ui/hud'
 import { Minimap } from '../ui/minimap'
+import type { MapBounds } from '../ui/minimap'
 import { UnitWheel } from '../ui/unitWheel'
 
 interface DragState {
@@ -47,6 +49,8 @@ interface DragState {
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 2.2
 const HIT_SCALE = 1.4
+/** 初始取景与缩放下限用的包围盒外扩（世界像素），保证星球半径和描边都在框内 */
+const FIT_PAD = 180
 
 export class BattleScene extends Phaser.Scene {
   private battle!: Battle
@@ -60,8 +64,15 @@ export class BattleScene extends Phaser.Scene {
   private stars: Star[] = []
   private hud: Hud | null = null
   private minimap: Minimap | null = null
+  private minimapBounds: MapBounds | null = null
+  /** 需要一屏看全的世界范围：银河模式是行星包围盒，经典模式是整张地图 */
+  private fieldBounds: { x: number; y: number; w: number; h: number } | null = null
+  /** 本场允许的最小缩放：战场越大，允许缩得越小，保证能一屏看全 */
+  private minZoom = MIN_ZOOM
   private wheel: UnitWheel | null = null
   private fieldTag: HTMLDivElement | null = null
+  private confirmEl: HTMLDivElement | null = null
+  private pausedBeforeConfirm = false
 
   private levelNumber = 1
   private run: RunState | null = null
@@ -83,6 +94,7 @@ export class BattleScene extends Phaser.Scene {
     if (event.target instanceof Node && this.laneBubble.contains(event.target)) return
     this.hideLaneBubble()
   }
+  private readonly onResize = (): void => this.applyZoomLimits()
   private cssPerWorld = 1
   private uiAccumulator = 0
   private drag: DragState | null = null
@@ -115,6 +127,8 @@ export class BattleScene extends Phaser.Scene {
     this.lastChargeTier = 1
     this.drag = null
     this.panning = false
+    this.confirmEl = null
+    this.pausedBeforeConfirm = false
 
     if (!this.run) {
       if (!devLevel) {
@@ -161,7 +175,6 @@ export class BattleScene extends Phaser.Scene {
       const rawMaxY = Math.max(...ys)
 
       // 初始视野按战场包围盒裁切；相机边界留出更大余量，放大后仍能平移查看边缘
-      const fitPad = 180
       const boundsPad = 520
       this.cameras.main.setBounds(
         rawMinX - boundsPad,
@@ -169,17 +182,20 @@ export class BattleScene extends Phaser.Scene {
         rawMaxX - rawMinX + boundsPad * 2,
         rawMaxY - rawMinY + boundsPad * 2,
       )
-      const zoom = Phaser.Math.Clamp(
-        Math.min(
-          viewWidth / (rawMaxX - rawMinX + fitPad * 2),
-          viewHeight / (rawMaxY - rawMinY + fitPad * 2),
-        ),
-        MIN_ZOOM,
-        Math.min(MAX_ZOOM, 1.1),
-      )
+      this.fieldBounds = {
+        x: rawMinX,
+        y: rawMinY,
+        w: rawMaxX - rawMinX,
+        h: rawMaxY - rawMinY,
+      }
+      // 战场可能很狭长：缩放下限跟着包围盒走，否则会有星球永远出不了镜
+      this.minZoom = Math.min(MIN_ZOOM, this.fitZoom())
+      const zoom = Phaser.Math.Clamp(this.fitZoom(), this.minZoom, Math.min(MAX_ZOOM, 1.1))
       this.cameras.main.setZoom(zoom * dpr)
       this.cameras.main.centerOn((rawMinX + rawMaxX) / 2, (rawMinY + rawMaxY) / 2)
       this.stars = makeStars(180, GALAXY_WIDTH, GALAXY_HEIGHT)
+      // 银河战场的坐标远离原点，小地图要跟着战场包围盒走
+      this.minimapBounds = { ...this.fieldBounds }
     } else {
       this.cameras.main.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
       const zoom = Phaser.Math.Clamp(
@@ -190,6 +206,10 @@ export class BattleScene extends Phaser.Scene {
       this.cameras.main.setZoom(zoom * dpr)
       this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
       this.stars = makeStars(150, WORLD_WIDTH, WORLD_HEIGHT)
+      this.minimapBounds = null
+      // 经典地图同样允许缩到"整个世界刚好入镜"，小窗口下也不会被切掉边缘
+      this.fieldBounds = { x: 0, y: 0, w: WORLD_WIDTH, h: WORLD_HEIGHT }
+      this.minZoom = Math.min(MIN_ZOOM, this.fitZoom())
     }
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
@@ -239,9 +259,10 @@ export class BattleScene extends Phaser.Scene {
           sfx.ui()
           this.syncControls()
         },
+        onExit: () => this.openAbandonConfirm(),
       }, { battleMode: this.galaxyMode })
       this.minimap = new Minimap(uiRoot, (x, y) => this.cameras.main.centerOn(x, y))
-      if (this.galaxyMode) this.minimap.setVisible(false)
+      if (this.minimapBounds) this.minimap.setBounds(this.minimapBounds)
       this.wheel = new UnitWheel(uiRoot)
       this.syncControls()
 
@@ -286,15 +307,19 @@ export class BattleScene extends Phaser.Scene {
       this.wheel?.destroy()
       this.fieldTag?.remove()
       this.fieldTag = null
+      this.confirmEl?.remove()
+      this.confirmEl = null
       this.hud = null
       this.minimap = null
       this.wheel = null
       document.removeEventListener('pointerdown', this.onDocPointerDown, true)
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.onResize)
       this.laneBubble?.remove()
       this.laneBubble = null
       this.bubbleLaneId = -1
     })
 
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.onResize)
     this.bindInput()
   }
 
@@ -321,15 +346,13 @@ export class BattleScene extends Phaser.Scene {
     if (this.uiAccumulator >= 0.1) {
       this.uiAccumulator = 0
       this.syncHud()
-      if (!this.galaxyMode) {
-        const view = this.cameras.main.worldView
-        this.minimap?.update(this.battle, 0.1, {
-          x: view.x,
-          y: view.y,
-          w: view.width,
-          h: view.height,
-        })
-      }
+      const view = this.cameras.main.worldView
+      this.minimap?.update(this.battle, 0.1, {
+        x: view.x,
+        y: view.y,
+        w: view.width,
+        h: view.height,
+      })
     }
 
     if (this.battle.status !== 'running' && !this.ended) {
@@ -346,6 +369,88 @@ export class BattleScene extends Phaser.Scene {
 
   private syncControls(): void {
     this.hud?.setControls({ speed: this.speed, paused: this.paused })
+  }
+
+  /** 一屏装下整个战场需要的缩放（CSS 像素单位，不含 dpr） */
+  private fitZoom(): number {
+    const bounds = this.fieldBounds
+    if (!bounds) return MIN_ZOOM
+    const dpr = renderScale()
+    return fitZoomFor(
+      { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h },
+      this.scale.width / dpr,
+      this.scale.height / dpr,
+      FIT_PAD,
+    )
+  }
+
+  /** 视口变化后重算缩放下限，避免改窗口/转屏之后又有星球出不了镜 */
+  private applyZoomLimits(): void {
+    this.minZoom = this.fieldBounds ? Math.min(MIN_ZOOM, this.fitZoom()) : MIN_ZOOM
+    const camera = this.cameras.main
+    const min = this.minZoom * renderScale()
+    if (camera.zoom < min) camera.setZoom(min)
+  }
+
+  /** 放弃战果：暂停并二次确认，确认后直接回首页，存档停在上一场结束时的营地 */
+  private openAbandonConfirm(): void {
+    if (this.confirmEl) return
+    this.pausedBeforeConfirm = this.paused
+    this.paused = true
+    this.syncControls()
+
+    const overlay = document.createElement('div')
+    overlay.className = 'battle-confirm'
+
+    const card = document.createElement('div')
+    card.className = 'start-confirm-card'
+
+    const title = document.createElement('div')
+    title.className = 'start-confirm-title'
+    title.textContent = t().abandonTitle
+
+    const body = document.createElement('div')
+    body.className = 'start-confirm-body'
+    body.textContent = t().abandonBody
+
+    const actions = document.createElement('div')
+    actions.className = 'start-confirm-actions'
+
+    const keep = document.createElement('button')
+    keep.type = 'button'
+    keep.className = 'start-btn'
+    keep.textContent = t().abandonKeep
+    keep.addEventListener('click', () => this.closeAbandonConfirm())
+
+    const giveUp = document.createElement('button')
+    giveUp.type = 'button'
+    giveUp.className = 'start-btn start-btn--danger'
+    giveUp.textContent = t().abandonOk
+    giveUp.addEventListener('click', () => this.leaveBattle())
+
+    actions.append(keep, giveUp)
+    card.append(title, body, actions)
+    overlay.append(card)
+    overlay.addEventListener('pointerdown', (event) => {
+      if (event.target === overlay) this.closeAbandonConfirm()
+    })
+    document.body.append(overlay)
+    this.confirmEl = overlay
+    keep.focus()
+  }
+
+  private closeAbandonConfirm(): void {
+    if (!this.confirmEl) return
+    this.confirmEl.remove()
+    this.confirmEl = null
+    this.paused = this.pausedBeforeConfirm
+    this.syncControls()
+  }
+
+  private leaveBattle(): void {
+    this.closeAbandonConfirm()
+    sfx.ui()
+    this.scene.start('Start')
   }
 
   private finishBattle(): void {
@@ -425,7 +530,7 @@ export class BattleScene extends Phaser.Scene {
     this.zoneRenderer.sync(this.battle)
     this.laneRenderer.sync(this.battle)
     this.shipRenderer.sync(this.battle)
-    if (!this.galaxyMode) this.minimap?.setVisible(this.cameras.main.zoom > 0.95)
+    this.minimap?.setVisible(this.cameras.main.zoom > 0.95)
   }
 
   private handleEvents(): void {
@@ -541,7 +646,13 @@ export class BattleScene extends Phaser.Scene {
       (_p: Phaser.Input.Pointer, _over: unknown, _dx: number, dy: number) => {
         const camera = this.cameras.main
         const factor = dy > 0 ? 0.9 : 1.1
-        camera.setZoom(Phaser.Math.Clamp(camera.zoom * factor, MIN_ZOOM * renderScale(), MAX_ZOOM * renderScale()))
+        camera.setZoom(
+          Phaser.Math.Clamp(
+            camera.zoom * factor,
+            this.minZoom * renderScale(),
+            MAX_ZOOM * renderScale(),
+          ),
+        )
       },
     )
   }
@@ -600,7 +711,11 @@ export class BattleScene extends Phaser.Scene {
       if (this.pinchDistance > 0 && distance > 0) {
         const camera = this.cameras.main
         camera.setZoom(
-          Phaser.Math.Clamp(camera.zoom * (distance / this.pinchDistance), MIN_ZOOM * renderScale(), MAX_ZOOM * renderScale()),
+          Phaser.Math.Clamp(
+            camera.zoom * (distance / this.pinchDistance),
+            this.minZoom * renderScale(),
+            MAX_ZOOM * renderScale(),
+          ),
         )
       }
       this.pinchDistance = distance

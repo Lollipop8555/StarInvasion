@@ -4,7 +4,7 @@ import { RESOURCES } from '../data/resources'
 import { UNITS, resolveUnitStats } from '../data/units'
 import { AI_PROFILES, aiTierOf, pickTarget } from './ai'
 import type { AiProfile } from './ai'
-import { armorMultiplier, targetScore } from './combat'
+import { armorMultiplier, damageOf, targetScore } from './combat'
 import { createLane, laneWidth } from './lane'
 import { FP, clamp, distance, distToSegment } from './math'
 import { addUnit, damagePlanet, garrisonCount, takeUnits } from './planet'
@@ -23,6 +23,8 @@ interface PendingHit {
   kind: 'ship' | 'planet'
   target: number
   damage: number
+  /** 攻击者的暴击率（0 表示不掷暴击，避免空掷打乱随机序列） */
+  crit: number
   owner: Owner
   typeId: UnitTypeId
   x: number
@@ -1095,8 +1097,7 @@ export class Battle {
       return
     }
 
-    ship.atkTimer -= dt
-
+    // 攻击节拍统一由 updateTargets 推进，这里不再重复扣，否则战场内舰船射速是 2 倍
     // 本星守军：视野里有敌人就追（可以顺着走廊打回去），追太远则回防
     const isHomeGuard = planet.owner === ship.owner && ship.originPlanet === planet.id
     const chaseLimit = ZONE_RADIUS * 2
@@ -1135,6 +1136,7 @@ export class Battle {
           kind: 'planet',
           target: planet.id,
           damage: ship.atk * PLANET_DAMAGE_MULT,
+          crit: ship.crit,
           owner: ship.owner,
           typeId: ship.typeId,
           x: ship.x,
@@ -1191,9 +1193,10 @@ export class Battle {
     ship.vx = (dx / dist) * ship.speed
     ship.vy = (dy / dist) * ship.speed
     ship.x += ship.vx * dt
-    ship.y += ship.vy * dt  }
+    ship.y += ship.vy * dt
+  }
 
-// ---------------------------------------------------------------- 蜂群分裂
+  // ---------------------------------------------------------------- 蜂群分裂
 
   private stepSplit(dt: number): void {
     for (const zone of this.zones) {
@@ -1523,6 +1526,7 @@ export class Battle {
               kind: 'ship',
               target: target.id,
               damage: ship.atk,
+              crit: ship.crit,
               owner: ship.owner,
               typeId: ship.typeId,
               x: (ship.x + target.x) * 0.5,
@@ -1564,6 +1568,8 @@ export class Battle {
 
   private resolvePending(): void {
     for (const hit of this.pending) {
+      // 暴击：暴击率为 0 时不掷骰，保持默认随机序列不变
+      const crit = hit.crit > 0 ? damageOf(1, hit.crit, this.rng.float()) : 1
       if (hit.kind === 'ship') {
         const target = this.ships[hit.target]
         if (!target || !target.alive) continue
@@ -1572,7 +1578,7 @@ export class Battle {
         } else {
           // 歼击机破甲：对重甲目标额外 50%
           const pierce = hit.typeId === 'striker' && target.armor >= 2 ? 1.5 : 1
-          const damage = hit.damage * pierce
+          const damage = hit.damage * pierce * crit
           target.hp -= Math.max(1, Math.round(damage * armorMultiplier(target.armor)))
           if (target.hp <= 0) this.killShip(target)
         }
@@ -1580,7 +1586,7 @@ export class Battle {
         const planet = this.planets[hit.target]
         if (!planet) continue
         planet.lastAttacker = hit.owner
-        let damage = hit.damage
+        let damage = hit.damage * crit
         if (hit.typeId === 'colony') {
           planet.colonyMark = hit.owner
           if (planet.owner === OWNER.neutral) damage *= 2
@@ -1632,6 +1638,33 @@ export class Battle {
     }
   }
 
+  /**
+   * 战场上某一方数量最多的机型：占领后沿用它继续生产。
+   * 殖民船只是随队的占点单位，不算"生产机型"。
+   */
+  private dominantTypeInZone(zone: Zone | undefined, owner: Owner): UnitTypeId | null {
+    if (!zone) return null
+    const counts = new Map<UnitTypeId, number>()
+    const collect = (id: number): void => {
+      const ship = this.ships[id]
+      if (!ship || !ship.alive || ship.owner !== owner) return
+      if (ship.typeId === 'colony') return
+      counts.set(ship.typeId, (counts.get(ship.typeId) ?? 0) + 1)
+    }
+    for (const id of zone.ships) collect(id)
+    for (const id of zone.incoming) collect(id)
+
+    let best: UnitTypeId | null = null
+    let bestCount = 0
+    for (const [typeId, count] of counts) {
+      if (count > bestCount) {
+        best = typeId
+        bestCount = count
+      }
+    }
+    return best
+  }
+
   private stepCapture(): void {
     for (const planet of this.planets) {
       if (garrisonCount(planet) > 0) continue
@@ -1651,16 +1684,22 @@ export class Battle {
       const previous = planet.owner
       const newOwner = planet.lastAttacker
       planet.owner = newOwner
-      planet.activeType = 'striker'
+      // 占领后按"打进来的这支舰队"的机型继续生产：
+      // 以前写死成烈焰歼击机，玩家的构筑一占星就被换掉
+      planet.activeType = this.dominantTypeInZone(zone, newOwner) ?? planet.activeType
       planet.prodAcc = 0
       planet.frozenUntil = 0
       planet.swarmReturnBuffer = 0
 
+      // 管线两端任意一端易主，整条管线立刻断开。
+      // 想继续从这颗星进攻，就重新拉一条线（避免老管线把后方星一直抽干）
       for (const lane of this.lanes) {
         if (!lane.alive) continue
-        if (lane.a === planet.id) lane.ownerAB = null
-        if (lane.b === planet.id) lane.ownerBA = null
-        if (lane.ownerAB === null && lane.ownerBA === null) this.destroyLane(lane)
+        if (lane.a === planet.id || lane.b === planet.id) {
+          lane.ownerAB = null
+          lane.ownerBA = null
+          this.destroyLane(lane)
+        }
       }
 
       if (zone) {

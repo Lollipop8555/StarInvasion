@@ -1,6 +1,12 @@
 import type { ItemStack } from './data/items'
 import type { Battlefield, Galaxy } from './game/galaxy'
-import { GALAXY_VERSION, generateGalaxy, selectBattlefield } from './game/galaxy'
+import {
+  GALAXY_VERSION,
+  battlefieldStats,
+  galaxyStats,
+  generateGalaxy,
+  selectBattlefield,
+} from './game/galaxy'
 import type { ShopOffer } from './run/shop'
 import { unitHp } from './sim/planet'
 import { OWNER } from './sim/types'
@@ -137,6 +143,15 @@ export function loadRun(): RunState | null {
         // 旧版本可能选出 3~6 颗的小图；只要敌方还在，就重选成常规 8~10 颗
         const hasEnemy = parsed.galaxy.planets.some((planet) => planet.owner === OWNER.enemy)
         if (hasEnemy) parsed.battlefield = selectBattlefield(parsed.galaxy, parsed.battleIndex)
+      }
+
+      // 战场里没有对手（旧选场规则留在存档里的图）：重选一次，把敌方战场合并进来
+      if (parsed.battlefield) {
+        const all = galaxyStats(parsed.galaxy)
+        const field = battlefieldStats(parsed.galaxy, parsed.battlefield)
+        if (all.enemy > 0 && field.enemy === 0) {
+          parsed.battlefield = selectBattlefield(parsed.galaxy, parsed.battleIndex)
+        }
       }
     }
     return parsed

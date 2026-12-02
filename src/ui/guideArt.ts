@@ -1,3 +1,7 @@
+import { UNIT_ORDER } from '../data/units'
+import { UNIT_CSS } from '../view/palette'
+import { shapeSvgParts } from '../view/shapes'
+
 const PLAYER = '#9BD8F2'
 const ENEMY = '#F7A8B8'
 const NEUTRAL = '#D6D2C8'
@@ -7,13 +11,19 @@ const LINE = 'rgba(246, 242, 234, 0.42)'
 const svg = (body: string): string =>
   `<svg viewBox="0 0 320 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${body}</svg>`
 
+const shapeMarkup = (shapeId: string, color: string): string =>
+  shapeSvgParts(shapeId).map((part) => part.filled
+    ? `<path d="${part.d}" fill="${color}" />`
+    : `<path d="${part.d}" fill="none" stroke="${color}" stroke-width="${part.width}" stroke-linecap="round" stroke-linejoin="round" />`
+  ).join('')
+
 const planet = (x: number, y: number, r: number, color: string): string => `
   <circle cx="${x}" cy="${y}" r="${r}" fill="${color}" />
   <circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="rgba(0,0,0,.28)" stroke-width="1" />`
 
 const ship = (x: number, y: number, color: string, angle = 0): string => `
-  <g transform="translate(${x} ${y}) rotate(${angle})">
-    <path d="M-8 -5 L8 0 L-8 5 L-3 0 Z" fill="${color}" />
+  <g transform="translate(${x} ${y}) rotate(${angle}) scale(0.7) translate(-12 -12)">
+    ${shapeMarkup('ship-scout', color)}
   </g>`
 
 const arrow = (x1: number, x2: number, y: number, color: string): string => {
@@ -83,23 +93,24 @@ export const guideArtRecall = (): string =>
   `)
 
 
-const TYPE_COLORS = ['#A8E6E1', '#C3BDF2', '#FFC9A3', '#F7E7A3', '#B7E8C0', '#F3C0E4']
-
 export const guideArtType = (): string => {
   const cx = 160
   const cy = 60
   const radius = 42
-  const options = TYPE_COLORS.map((color, index) => {
-    const angle = (Math.PI * 2 * index) / TYPE_COLORS.length - Math.PI / 2
+  const options = UNIT_ORDER.map((typeId, index) => {
+    const color = UNIT_CSS[typeId] ?? TEXT
+    const angle = (Math.PI * 2 * index) / UNIT_ORDER.length - Math.PI / 2
     const x = cx + Math.cos(angle) * radius
     const y = cy + Math.sin(angle) * radius
     const ring = index === 2
-      ? `<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="${color}" stroke-width="1.6" />`
+      ? `<circle cx="${x}" cy="${y}" r="14" fill="none" stroke="${color}" stroke-width="1.6" />`
       : ''
     return `
       <circle cx="${x}" cy="${y}" r="11" fill="rgba(255,255,255,.06)" stroke="${color}" stroke-width="1.2" />
       ${ring}
-      <circle cx="${x}" cy="${y}" r="3.2" fill="${color}" />`
+      <g transform="translate(${x} ${y}) rotate(${angle * 180 / Math.PI}) scale(0.55) translate(-12 -12)">
+        ${shapeMarkup(`ship-${typeId}`, color)}
+      </g>`
   })
   return svg(`
     <circle cx="${cx}" cy="${cy}" r="46" fill="none" stroke="${PLAYER}" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.7" />

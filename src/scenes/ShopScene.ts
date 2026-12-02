@@ -71,6 +71,7 @@ export class ShopScene extends Phaser.Scene {
       onPickStarter: (typeId) => this.pickStarter(typeId),
       onToggleLock: (index) => this.toggleLock(index),
       onToggleLang: () => this.toggleLanguage(),
+      onBack: () => this.scene.start('Start'),
     })
     this.panel.show()
 

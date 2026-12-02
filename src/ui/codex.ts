@@ -5,7 +5,7 @@ import { UNITS, UNIT_ORDER } from '../data/units'
 import type { UnitDef } from '../data/units'
 import { itemDesc, itemName, rarityLabel, statLabel, t, unitDesc, unitName, unitRole } from '../i18n'
 import { UNIT_CSS } from '../view/palette'
-import { statGlyph, unitGlyph } from './glyph'
+import { itemGlyph, statGlyph, unitGlyph } from './glyph'
 
 const RARITY_COLOR: Record<string, string> = {
   common: '#A9C7D8',
@@ -100,7 +100,7 @@ export class CodexPanel {
     top.className = 'codex-top'
     const icon = document.createElement('span')
     icon.className = 'codex-icon'
-    icon.append(statGlyph(item.effects[0]?.stat ?? 'keyword'))
+    icon.append(itemGlyph(item.id))
     const nameWrap = document.createElement('div')
     nameWrap.className = 'codex-name-wrap'
     const name = document.createElement('div')

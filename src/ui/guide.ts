@@ -46,8 +46,9 @@ const COPY: Record<'zh' | 'en', GuideCopy> = {
     tipsTitle: '怎样算赢',
     tips: [
       '用连线出兵，把战场内所有行星都占领成蓝色，这场战斗就结束。',
-      '整张星系全部变成蓝色，任务胜利。',
-      '整张星系全部变红，或你没有任何己方星球，任务失败。',
+      '红方行星全部清空，任务胜利（剩下的中立星不用再打）。',
+      '你没有任何己方星球，任务失败。',
+      '每场战场里都有红方；对面只剩远处一小片时，那片战场会一起并进来。',
       '战斗中可以用滚轮或双指缩放，拖动空白区域平移视角，方便查看战场两端。',
     ],
   },
@@ -82,8 +83,9 @@ const COPY: Record<'zh' | 'en', GuideCopy> = {
     tipsTitle: 'How to win',
     tips: [
       'Deploy ships through lanes and capture every planet in the battlefield as blue to finish the battle.',
-      'Turn the whole galaxy blue to win the mission.',
-      'If the galaxy turns red, or you have no planets left, the mission is lost.',
+      'Wipe out every red planet to win the mission (leftover neutral planets do not need to be taken).',
+      'If you have no planets left, the mission is lost.',
+      'Every battlefield has an opponent; if red only holds a far-off patch, that battleground is merged in.',
       'During battle, zoom with the mouse wheel or a pinch, and drag empty space to pan across the battlefield.',
     ],
   },

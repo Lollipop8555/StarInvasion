@@ -5,22 +5,10 @@ import { battlefieldStats, galaxyStats } from '../game/galaxy'
 import { battleLabel, t } from '../i18n'
 import { OWNER } from '../sim/types'
 import type { RunState } from '../store'
-import { CSS, UNIT_CSS, UNIT_GLYPH } from '../view/palette'
+import { CSS, UNIT_CSS } from '../view/palette'
+import { drawShapeOnCanvas } from '../view/shapes'
 
 const OWNER_CSS = [CSS.player, CSS.enemy, CSS.neutral]
-
-const GLYPH_CACHE = new Map<string, Path2D>()
-
-function glyphPath(typeId: string): Path2D | null {
-  if (typeof Path2D === 'undefined') return null
-  const cached = GLYPH_CACHE.get(typeId)
-  if (cached) return cached
-  const d = UNIT_GLYPH[typeId]
-  if (!d) return null
-  const path = new Path2D(d)
-  GLYPH_CACHE.set(typeId, path)
-  return path
-}
 
 export interface GalaxyRecordView {
   name: string
@@ -330,7 +318,7 @@ export class GalaxyMap {
     ctx.fillText(String(count), x, y + pr * 2.2 + iconSize + fontSize * 1.2)
   }
 
-  /** 用机型几何路径画一个小兵种图标（与飞船同形） */
+  /** 用统一形状画一个小兵种图标（与商店、游戏内飞船同形） */
   private drawUnitIcon(
     ctx: CanvasRenderingContext2D,
     planet: GalaxyPlanet,
@@ -339,14 +327,10 @@ export class GalaxyMap {
     size: number,
     unfought: boolean,
   ): void {
-    const path = glyphPath(planet.activeType)
-    if (!path) return
+    const color = unfought ? CSS.dim : (UNIT_CSS[planet.activeType] ?? CSS.text)
     ctx.save()
-    ctx.translate(x - size / 2, y - size / 2)
-    ctx.scale(size / 24, size / 24)
-    ctx.fillStyle = unfought ? CSS.dim : (UNIT_CSS[planet.activeType] ?? CSS.text)
     ctx.globalAlpha = unfought ? 0.55 : 0.9
-    ctx.fill(path)
+    drawShapeOnCanvas(ctx, `ship-${planet.activeType}`, x, y, size, color)
     ctx.restore()
   }
 }

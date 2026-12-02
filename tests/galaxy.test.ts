@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyBattleResult,
   buildBattle,
+  ensureBothSides,
   galaxyName,
   galaxyStats,
   generateGalaxy,
@@ -11,6 +12,7 @@ import {
 import type { Galaxy, GalaxyPlanet } from '../src/game/galaxy'
 import { Battle } from '../src/sim/battle'
 import { OWNER } from '../src/sim/types'
+import { boundsOf, fitZoomFor } from '../src/view/framing'
 
 function syntheticTerritory(fought: number): Galaxy {
   const planets: GalaxyPlanet[] = []
@@ -174,6 +176,42 @@ describe('星系生成', () => {
 })
 
 describe('系统选战场', () => {
+  it('开局验收：双方规模与分布达标，首个战场两边都有人', () => {
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const value = seed * 7919
+      const galaxy = generateGalaxy(value)
+      // 同名同种子可复现：重试只在内部换种子，不换名字
+      expect(galaxy.name).toBe(galaxyName(value))
+      expect(generateGalaxy(value).planets.map((p) => p.owner)).toEqual(
+        galaxy.planets.map((p) => p.owner),
+      )
+
+      const stats = galaxyStats(galaxy)
+      expect(stats.player).toBeGreaterThanOrEqual(10)
+      expect(stats.enemy).toBeGreaterThanOrEqual(10)
+
+      const quadrants = (owner: number): number => {
+        const seen = new Set<number>()
+        for (const planet of galaxy.planets) {
+          if (planet.owner !== owner) continue
+          seen.add(
+            (planet.x >= 4800 / 2 ? 1 : 0) + (planet.y >= 3200 / 2 ? 2 : 0),
+          )
+        }
+        return seen.size
+      }
+      expect(quadrants(OWNER.player)).toBeGreaterThanOrEqual(3)
+      expect(quadrants(OWNER.enemy)).toBeGreaterThanOrEqual(3)
+
+      const first = selectBattlefield(galaxy, 0)
+      expect(first).not.toBeNull()
+      if (!first) continue
+      const local = counts(galaxy, first.planets)
+      expect(local.blue).toBeGreaterThanOrEqual(2)
+      expect(local.red).toBeGreaterThanOrEqual(2)
+    }
+  })
+
   it('能选出双方都有的战场，锚点分属两方', () => {
     for (let seed = 1; seed <= 4; seed++) {
       const galaxy = generateGalaxy(seed * 6151)
@@ -305,7 +343,7 @@ describe('系统选战场', () => {
     expect(battle.planets.length).toBe(field.planets.length)
   })
 
-  it('整张星系同色时才结算任务', () => {
+  it('己方全灭判负、红方全灭判胜', () => {
     const galaxy = generateGalaxy(999)
     expect(missionStatus(galaxy)).toBe('running')
     for (const planet of galaxy.planets) planet.owner = OWNER.enemy
@@ -314,18 +352,20 @@ describe('系统选战场', () => {
     expect(missionStatus(galaxy)).toBe('won')
   })
 
-  it('没有己方星球即判负，就算还剩中立星', () => {
+  it('没有己方星球即判负，红方全灭直接判胜', () => {
     const galaxy = syntheticTerritory(0)
     for (const planet of galaxy.planets) {
       if (planet.owner === OWNER.player) planet.owner = OWNER.neutral
     }
     expect(missionStatus(galaxy)).toBe('lost')
 
+    // 红方打光了：剩下的中立星不再算对手，直接胜利
     const allMine = syntheticTerritory(0)
     for (const planet of allMine.planets) {
       if (planet.owner === OWNER.enemy) planet.owner = OWNER.neutral
     }
-    expect(missionStatus(allMine)).toBe('running')
+    expect(missionStatus(allMine)).toBe('won')
+    expect(allMine.planets.some((planet) => planet.owner === OWNER.neutral)).toBe(true)
   })
 
   it('拆分代价过高时两块领地整块对打，不设上限', () => {
@@ -412,7 +452,7 @@ describe('系统选战场', () => {
     for (const id of redIds) expect(field.planets).toContain(id)
   })
 
-  it('没有敌方星球但仍有中立星时可以选出清剿战场', () => {
+  it('红方清空后兜底仍能选出战场（正常流程已判胜，走不到这里）', () => {
     const planets: GalaxyPlanet[] = []
     const add = (x: number, owner: GalaxyPlanet['owner']): number => {
       const id = planets.length
@@ -447,5 +487,99 @@ describe('系统选战场', () => {
     const setup = buildBattle(galaxy, field, 0)
     expect(setup.planets.some((planet) => planet.home && planet.owner === OWNER.player)).toBe(true)
     expect(setup.config.enemies).toBe(0)
+  })
+
+  it('战场里缺对手时，把最近的敌方领地并进来（两场战场合并）', () => {
+    const galaxy = generateGalaxy(9901)
+    const blue = galaxy.planets.filter((planet) => planet.owner === OWNER.player)
+    const red = galaxy.planets.filter((planet) => planet.owner === OWNER.enemy)
+    expect(blue.length).toBeGreaterThan(0)
+    expect(red.length).toBeGreaterThan(0)
+
+    // 人为造一张"只有己方星"的战场
+    const origin = blue[0]!
+    const field = {
+      planets: blue
+        .slice()
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - origin.x, a.y - origin.y) - Math.hypot(b.x - origin.x, b.y - origin.y),
+        )
+        .slice(0, 3)
+        .map((planet) => planet.id),
+      anchors: { player: origin.id, enemy: red[0]!.id },
+      balanced: false,
+      large: false,
+    }
+    expect(counts(galaxy, field.planets).red).toBe(0)
+
+    const merged = ensureBothSides(galaxy, field)
+    expect(counts(galaxy, merged.planets).blue).toBeGreaterThan(0)
+    expect(counts(galaxy, merged.planets).red).toBeGreaterThan(0)
+    expect(merged.planets.length).toBeGreaterThan(field.planets.length)
+    expect(merged.anchors.enemy).toBeGreaterThanOrEqual(0)
+    expect(galaxy.planets[merged.anchors.enemy]!.owner).toBe(OWNER.enemy)
+    expect(galaxy.planets[merged.anchors.player]!.owner).toBe(OWNER.player)
+  })
+
+  it('只要星系里还有敌方，任何阶段选出的战场都一定有对手', () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const galaxy = generateGalaxy(seed * 7919)
+      for (let step = 0; step < 20; step++) {
+        const all = galaxyStats(galaxy)
+        if (all.player === 0 || all.enemy === 0) break
+
+        const field = selectBattlefield(galaxy, step)
+        expect(field).not.toBeNull()
+        if (!field) break
+        const local = counts(galaxy, field.planets)
+        expect(local.blue).toBeGreaterThan(0)
+        expect(local.red).toBeGreaterThan(0)
+
+        // 模拟战果，继续演化星系（胜 / 负 / 部分易主）
+        const roll = (seed * 31 + step * 17) % 10
+        for (const id of field.planets) {
+          const planet = galaxy.planets[id]!
+          if (roll < 4) planet.owner = OWNER.player
+          else if (roll < 6) planet.owner = OWNER.enemy
+          else if (roll < 7) planet.owner = OWNER.neutral
+        }
+      }
+    }
+  })
+
+  it('合并后的战场在桌面和手机视口都能一屏全览', () => {
+    const viewports: Array<[number, number]> = [
+      [1280, 800],
+      [871, 754],
+      [390, 844],
+    ]
+    for (let seed = 1; seed <= 16; seed++) {
+      const galaxy = generateGalaxy(seed * 6151)
+      const blue = galaxy.planets.filter((planet) => planet.owner === OWNER.player)
+      const red = galaxy.planets.filter((planet) => planet.owner === OWNER.enemy)
+      if (blue.length === 0 || red.length === 0) continue
+
+      // 直接构造最极端的单边战场，验证合并后的取景
+      const origin = blue[0]!
+      const merged = ensureBothSides(galaxy, {
+        planets: [origin.id],
+        anchors: { player: origin.id, enemy: red[0]!.id },
+        balanced: false,
+        large: false,
+      })
+      expect(merged.planets.length).toBeGreaterThan(1)
+
+      const points = merged.planets.map((id) => galaxy.planets[id]!)
+      const box = boundsOf(points)
+      for (const [vw, vh] of viewports) {
+        const zoom = fitZoomFor(box, vw, vh, 180)
+        // 一屏装下：视口在 minZoom 下覆盖整个世界
+        expect(vw / zoom).toBeGreaterThanOrEqual(box.w)
+        expect(vh / zoom).toBeGreaterThanOrEqual(box.h)
+        // 不至于缩成显微镜：星系只有 4800×3200，缩放不会低于这个量级
+        expect(zoom).toBeGreaterThan(0.07)
+      }
+    }
   })
 })

@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import { WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
+import { galaxyStats } from '../game/galaxy'
 import { archiveRun } from '../game/records'
 import { toggleLang } from '../i18n'
 import { clearRun, hasLegacyRun, loadRun } from '../store'
@@ -39,10 +40,21 @@ export class StartScene extends Phaser.Scene {
     const run = loadRun()
     const uiRoot = document.getElementById('ui')
     if (uiRoot) {
+      // 继续游戏按钮上直接给出进度，首页更像游戏主菜单
+      const stats = run ? galaxyStats(run.galaxy) : null
+      const runInfo =
+        run && stats
+          ? {
+              name: run.name,
+              battleIndex: run.battleIndex,
+              fought: stats.fought,
+              total: stats.total,
+            }
+          : null
       this.panel = new StartPanel(
         uiRoot,
         Boolean(run),
-        run?.name ?? '',
+        runInfo,
         {
           onStart: () => this.scene.start('Shop'),
           onContinue: () => this.scene.start('Shop'),

@@ -23,6 +23,11 @@ const BATTLE_SOFT_MAX = 10
 /** 常规配对时每方取几颗（4V4 = 8 颗） */
 const BATTLE_SIDE_MAX = 4
 
+/** 开局验收：每方至少多少颗星、至少分布在几个象限 */
+const GENERATION_MIN_SIDE = 10
+const GENERATION_MIN_QUADRANTS = 3
+const GENERATION_ATTEMPTS = 6
+
 export interface GalaxyPlanet {
   id: number
   x: number
@@ -155,8 +160,51 @@ function makeStack(typeId: UnitTypeId, count: number): UnitStack[] {
   return [{ typeId, tier: 1, count, topHp: unitHp(typeId, 1) }]
 }
 
-/** 生成一张星系图 */
+/** 生成一张星系图：先分区并验收，不合规就换个内部种子重生成 */
 export function generateGalaxy(seed: number): Galaxy {
+  const base = seed >>> 0
+  const name = galaxyName(base)
+  let candidate: Galaxy | null = null
+  for (let attempt = 0; attempt < GENERATION_ATTEMPTS; attempt += 1) {
+    const variant = attempt === 0 ? base : (base ^ Math.imul(attempt + 1, 0x9e3779b1)) >>> 0
+    const galaxy = buildGalaxy(variant)
+    // 名字只认玩家的那一局种子，重试不改名
+    galaxy.name = name
+    galaxy.seed = base
+    candidate = galaxy
+    if (isCampaignReady(galaxy)) return galaxy
+  }
+  return candidate as Galaxy
+}
+
+/**
+ * 开局就验收地图：双方规模与分布够不够、首个战场是不是两边都有人。
+ * 一方只剩一小坨或者全挤在一角，就会出现"前几场把对面全打完、后面没对手"的局。
+ */
+function isCampaignReady(galaxy: Galaxy): boolean {
+  const stats = galaxyStats(galaxy)
+  if (stats.player < GENERATION_MIN_SIDE || stats.enemy < GENERATION_MIN_SIDE) return false
+  if (sideQuadrants(galaxy, OWNER.player) < GENERATION_MIN_QUADRANTS) return false
+  if (sideQuadrants(galaxy, OWNER.enemy) < GENERATION_MIN_QUADRANTS) return false
+
+  // 预先分区一次：第一场必须双方都有人，而不是一整片中立星
+  const field = selectBattlefield(galaxy, 0)
+  if (!field) return false
+  const counts = countsOf(galaxy, field.planets)
+  return counts.blue >= 2 && counts.red >= 2
+}
+
+/** 某一方在几个象限里有星：用来判断势力是不是被挤在一角 */
+function sideQuadrants(galaxy: Galaxy, owner: Owner): number {
+  const seen = new Set<number>()
+  for (const planet of galaxy.planets) {
+    if (planet.owner !== owner) continue
+    seen.add((planet.x >= GALAXY_WIDTH / 2 ? 1 : 0) + (planet.y >= GALAXY_HEIGHT / 2 ? 2 : 0))
+  }
+  return seen.size
+}
+
+function buildGalaxy(seed: number): Galaxy {
   const rng = new Rng(seed >>> 0)
   const target = rng.int(52, 69)
   const points = samplePoints(rng, target)
@@ -518,11 +566,11 @@ export function galaxyStats(galaxy: Galaxy): GalaxyStats {
 }
 
 export function missionStatus(galaxy: Galaxy): 'running' | 'won' | 'lost' {
-  const allPlayer = galaxy.planets.every((planet) => planet.owner === OWNER.player)
-  if (allPlayer) return 'won'
-  // 没有己方星球就无法继续，即便还剩中立星
-  const hasPlayer = galaxy.planets.some((planet) => planet.owner === OWNER.player)
-  if (!hasPlayer) return 'lost'
+  const stats = galaxyStats(galaxy)
+  // 己方全灭即负（哪怕还剩中立星）
+  if (stats.player === 0) return 'lost'
+  // 红方全灭即胜：剩下的中立星不再算对手，不用再打清剿战
+  if (stats.enemy === 0) return 'won'
   return 'running'
 }
 
@@ -648,14 +696,73 @@ function frontierValue(galaxy: Galaxy, ids: number[]): number {
 
 /** 系统选择下一战场：星区整块拼装优先，其次领地配对，最后失衡兜底 */
 export function selectBattlefield(galaxy: Galaxy, _battleIndex: number): Battlefield | null {
-  const sectorBest = selectBySectors(galaxy)
-  if (sectorBest) return sectorBest
-  const paired = selectByTerritories(galaxy)
-  if (paired) return paired
-  const unbalanced = selectUnbalanced(galaxy)
-  if (unbalanced) return unbalanced
-  // 敌方已被清空但仍有中立星：开一个清剿战场，避免无战场可打而卡死
-  return selectCleanup(galaxy)
+  const picked =
+    selectBySectors(galaxy) ??
+    selectByTerritories(galaxy) ??
+    selectUnbalanced(galaxy) ??
+    selectCleanup(galaxy)
+  if (!picked) return null
+  return ensureBothSides(galaxy, picked)
+}
+
+/**
+ * 战场里必须有对手。
+ * 选出的片区只够一方（失衡局面：对面只剩远处一小坨）时，把离战场最近的敌方领地
+ * 整片并进来——等于把两场战斗的范围合并成一场，而不是打一场没有对手的仗。
+ */
+export function ensureBothSides(galaxy: Galaxy, field: Battlefield): Battlefield {
+  const stats = galaxyStats(galaxy)
+  // 整个星系只剩一方：这是清剿中立星的单向战场，天然没有对手，保持原样
+  if (stats.player === 0 || stats.enemy === 0) return field
+
+  let ids = [...new Set(field.planets)]
+  let counts = countsOf(galaxy, ids)
+  if (counts.blue > 0 && counts.red > 0) return field
+
+  for (let guard = 0; guard < 3 && (counts.blue === 0 || counts.red === 0); guard += 1) {
+    if (counts.blue === 0) ids = mergeClosestSide(galaxy, ids, OWNER.player)
+    if (counts.red === 0) ids = mergeClosestSide(galaxy, ids, OWNER.enemy)
+    counts = countsOf(galaxy, ids)
+  }
+
+  const anchors = anchorsOf(galaxy, ids) ?? field.anchors
+  return {
+    planets: ids,
+    anchors,
+    balanced: counts.blue === counts.red,
+    large: field.large || ids.length > BATTLE_SOFT_MAX,
+  }
+}
+
+/** 把离当前战场最近的某一阵营领地整片并为同一战场 */
+function mergeClosestSide(galaxy: Galaxy, ids: number[], owner: Owner): number[] {
+  let seed = -1
+  let best = Infinity
+  for (const planet of galaxy.planets) {
+    if (planet.owner !== owner) continue
+    const gap = minGapTo(galaxy, planet.id, ids)
+    if (gap < best) {
+      best = gap
+      seed = planet.id
+    }
+  }
+  if (seed < 0) return ids
+
+  const anchor = planetOf(galaxy, seed)
+  const merged = new Set(ids)
+  for (const planet of galaxy.planets) {
+    if (planet.owner !== owner) continue
+    if (dist(planet.x, planet.y, anchor.x, anchor.y) <= 900) merged.add(planet.id)
+  }
+  // 两片战场之间夹着的中立星一起带上，别把中间挖空
+  const added = [...merged].filter((id) => !ids.includes(id))
+  for (const planet of galaxy.planets) {
+    if (planet.owner !== OWNER.neutral || merged.has(planet.id)) continue
+    if (minGapTo(galaxy, planet.id, ids) > 650) continue
+    if (minGapTo(galaxy, planet.id, added) > 650) continue
+    merged.add(planet.id)
+  }
+  return [...merged]
 }
 
 function selectBySectors(galaxy: Galaxy): Battlefield | null {
@@ -1109,7 +1216,9 @@ export function buildBattle(
   battlefield: Battlefield,
   battleIndex: number,
 ): BattleSetup {
-  const localToGalaxy = battlefield.planets
+  // 兜底：存档里残留的单边战场（没有对手）在开打前先并进对面
+  const field = ensureBothSides(galaxy, battlefield)
+  const localToGalaxy = field.planets
   const stats = galaxyStats(galaxy)
   const crisis = Math.max(-1, Math.min(1, (stats.player - stats.enemy) / Math.max(1, stats.player + stats.enemy)))
   const ai = aiStrengthOf(battleIndex, crisis)
@@ -1118,8 +1227,8 @@ export function buildBattle(
 
   const planets: Planet[] = localToGalaxy.map((galaxyId, localId) => {
     const source = planetOf(galaxy, galaxyId)
-    const isPlayerAnchor = galaxyId === battlefield.anchors.player
-    const isEnemyAnchor = galaxyId === battlefield.anchors.enemy
+    const isPlayerAnchor = galaxyId === field.anchors.player
+    const isEnemyAnchor = galaxyId === field.anchors.enemy
     const stacks = source.stacks.map((stack) => ({ ...stack }))
     if (source.fought === 0 && (isPlayerAnchor || isEnemyAnchor) && stacks.length > 0) {
       const first = stacks[0] as UnitStack
@@ -1157,7 +1266,7 @@ export function buildBattle(
     tier,
   }
 
-  return { battlefield, planets, localToGalaxy, config }
+  return { battlefield: field, planets, localToGalaxy, config }
 }
 
 /** 把战场结果写回星系 */

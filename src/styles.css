@@ -440,6 +440,12 @@ body {
   gap: 9px;
 }
 
+.shop-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .lang-btn {
   flex: none;
   min-width: 46px;
@@ -1521,8 +1527,39 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: 560px;
+  width: min(560px, 100%);
   text-align: center;
+  animation: start-rise 520ms var(--ease) both;
+}
+
+@keyframes start-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.start-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.start-mark {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  color: var(--player);
+}
+
+.start-mark svg {
+  width: 100%;
+  height: 100%;
 }
 
 .start-kicker {
@@ -1543,9 +1580,39 @@ body {
   color: var(--text);
 }
 
+/* 标题下的细横线：给封面一个"重心" */
+.start-title::after {
+  content: '';
+  display: block;
+  width: 64px;
+  height: 1px;
+  margin: 18px auto 0;
+  background: linear-gradient(90deg, transparent, var(--player), transparent);
+  opacity: 0.7;
+}
+
+.start-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 18px;
+}
+
+.start-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
 .start-sub {
   margin-top: 16px;
-  max-width: 420px;
+  max-width: 400px;
   font-size: 13px;
   line-height: 1.7;
   color: var(--dim);
@@ -1553,8 +1620,23 @@ body {
 
 .start-actions {
   display: flex;
-  gap: 12px;
-  margin-top: 30px;
+  flex-direction: column;
+  gap: 10px;
+  width: min(340px, 100%);
+  margin-top: 26px;
+}
+
+.start-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.start-menu .start-btn {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  font-size: 12px;
 }
 
 .start-btn {
@@ -1586,6 +1668,60 @@ body {
 
 .start-btn--primary:hover {
   background: #bfe8ff;
+}
+
+/* 主按钮：两行信息（标题 + 进度），右侧箭头，像游戏主菜单的第一项 */
+.start-primary {
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  min-height: 62px;
+  padding: 0 48px 0 20px;
+  text-align: left;
+}
+
+.start-primary-label {
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+.start-primary-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  opacity: 0.72;
+}
+
+.start-primary-go {
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  opacity: 0.8;
+}
+
+.start-primary-go svg {
+  width: 100%;
+  height: 100%;
+}
+
+.start-foot {
+  position: absolute;
+  right: 0;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  left: 0;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-align: center;
+  opacity: 0.55;
+  pointer-events: none;
 }
 
 .start-btn--danger {
@@ -1646,6 +1782,19 @@ body {
   padding: 0 18px;
 }
 
+/* 战斗中的放弃确认：盖在 HUD 之上、能点 */
+.battle-confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.68);
+  pointer-events: auto;
+}
+
 @media (max-width: 640px) {
   .start {
     padding: 24px 18px calc(24px + env(safe-area-inset-bottom));
@@ -1656,12 +1805,15 @@ body {
   }
 
   .start-actions {
-    flex-direction: column;
-    width: min(280px, 100%);
+    width: min(320px, 100%);
   }
 
-  .start-btn {
-    width: 100%;
+  .start-menu .start-btn {
+    max-width: none;
+  }
+
+  .start-foot {
+    display: none;
   }
 }
 

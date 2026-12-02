@@ -108,6 +108,8 @@ export interface Dict {
   legacyOk: string
   legacyStart: string
   startKicker: string
+  /** 首页标题下的题材标签 */
+  startChips: readonly string[]
   startTitle: string
   startSubtitle: string
   startNew: string
@@ -117,6 +119,12 @@ export interface Dict {
   startRestartBody: string
   startConfirm: string
   startCancel: string
+  startFoot: string
+  abandon: string
+  abandonTitle: string
+  abandonBody: string
+  abandonKeep: string
+  abandonOk: string
 }
 
 const DICT: Record<Lang, Dict> = {
@@ -225,7 +233,8 @@ const DICT: Record<Lang, Dict> = {
     legacyBody: '旧版进度已失效，开始新的星系任务后会自动清除。',
     legacyOk: '知道了',
     legacyStart: '开始星系模式',
-    startKicker: 'STAR INVASION',
+    startKicker: 'XING JI QIN LUE',
+    startChips: ['肉鸽', '星图征服', '单人'],
     startTitle: '星际侵略',
     startSubtitle: '指挥舰队，占领宇宙',
     startNew: '开始游戏',
@@ -235,6 +244,12 @@ const DICT: Record<Lang, Dict> = {
     startRestartBody: '当前星系会归档到战绩，并开始新的星系任务',
     startConfirm: '重新开始',
     startCancel: '取消',
+    startFoot: '拖动星球连线出兵 · 滚轮缩放视角',
+    abandon: '放弃战斗',
+    abandonTitle: '放弃这场战斗？',
+    abandonBody: '本场战果不会结算，进度停在上一场结束时的营地。',
+    abandonKeep: '继续战斗',
+    abandonOk: '放弃并回首页',
   },
   en: {
     supply: 'Supply',
@@ -337,6 +352,7 @@ const DICT: Record<Lang, Dict> = {
     legacyOk: 'Got it',
     legacyStart: 'Start galaxy run',
     startKicker: 'STAR INVASION',
+    startChips: ['ROGUELITE', 'STAR MAP', 'SOLO'],
     startTitle: 'Star Invasion',
     startSubtitle: 'Command your fleet. Conquer the universe.',
     startNew: 'Start Run',
@@ -346,6 +362,12 @@ const DICT: Record<Lang, Dict> = {
     startRestartBody: 'This galaxy will be archived to Records, then a new run starts',
     startConfirm: 'Start Over',
     startCancel: 'Cancel',
+    startFoot: 'Drag between planets to deploy · Scroll to zoom',
+    abandon: 'Give up',
+    abandonTitle: 'Abandon this battle?',
+    abandonBody: 'This battle will not be scored. Your run stays at the last camp.',
+    abandonKeep: 'Keep Fighting',
+    abandonOk: 'Give up & Home',
   },
 }
 

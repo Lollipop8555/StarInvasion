@@ -1,5 +1,5 @@
 import Phaser from 'phaser'
-import { roundedOutline } from './rounded'
+import { shapeParts } from './shapes'
 import type { Point } from './rounded'
 
 /** 所有程序化纹理的 key。朝 +X 方向绘制，飞船用 setRotation 对齐航向。 */
@@ -20,8 +20,9 @@ const S = 34
 const WHITE = 0xffffff
 /** 描边用 60% 灰：tint 后自然变成"同色系更深一档"，形成手绘感的轮廓 */
 const EDGE = 0xc4c4c4
+const MAP = S / 24
 
-function pathFromOutline(g: Phaser.GameObjects.Graphics, points: ReadonlyArray<Point>): void {
+function pathFromPoints(g: Phaser.GameObjects.Graphics, points: ReadonlyArray<Point>): void {
   g.beginPath()
   points.forEach(([x, y], i) => {
     if (i === 0) g.moveTo(x, y)
@@ -30,13 +31,45 @@ function pathFromOutline(g: Phaser.GameObjects.Graphics, points: ReadonlyArray<P
   g.closePath()
 }
 
-function hexagon(cx: number, cy: number, r: number): Point[] {
-  const points: Point[] = []
-  for (let i = 0; i < 6; i++) {
-    const angle = (Math.PI / 3) * i
-    points.push([cx + Math.cos(angle) * r, cy + Math.sin(angle) * r])
+/** 把 shapes.ts 的统一形状画成 Phaser 纹理，和 DOM 图标共用同一份轮廓。 */
+function drawShape(g: Phaser.GameObjects.Graphics, shapeId: string): void {
+  const map = ([x, y]: Point): Point => [S / 2 + (x - 12) * MAP, S / 2 + (y - 12) * MAP]
+
+  for (const part of shapeParts(shapeId)) {
+    switch (part.kind) {
+      case 'fill': {
+        const points = part.points.map(map)
+        g.fillStyle(WHITE, 1)
+        g.lineStyle(1.2, EDGE, 1)
+        pathFromPoints(g, points)
+        g.fillPath()
+        g.strokePath()
+        break
+      }
+      case 'circleFill': {
+        const [cx, cy] = map([part.cx, part.cy])
+        g.fillStyle(WHITE, 1)
+        g.lineStyle(1.2, EDGE, 1)
+        g.fillCircle(cx, cy, part.r * MAP)
+        g.strokeCircle(cx, cy, part.r * MAP)
+        break
+      }
+      case 'line': {
+        g.lineStyle(part.width * MAP, EDGE, 1)
+        const points = part.points.map(map) as Point[]
+        g.beginPath()
+        points.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)))
+        g.strokePath()
+        break
+      }
+      case 'circleStroke': {
+        const [cx, cy] = map([part.cx, part.cy])
+        g.lineStyle(part.width * MAP, EDGE, 1)
+        g.strokeCircle(cx, cy, part.r * MAP)
+        break
+      }
+    }
   }
-  return points
 }
 
 export function bakeTextures(scene: Phaser.Scene): void {
@@ -48,86 +81,19 @@ export function bakeTextures(scene: Phaser.Scene): void {
     g.generateTexture(key, width, height)
   }
 
-  const fillShape = (points: ReadonlyArray<Point>, radius: number): void => {
-    g.fillStyle(WHITE, 1)
-    g.lineStyle(1.2, EDGE, 1)
-    pathFromOutline(g, roundedOutline(points, radius))
-    g.fillPath()
-    g.strokePath()
+  const bakeShip = (key: string, shapeId: string): void => {
+    bake(key, S, S, () => drawShape(g, shapeId))
   }
 
-  // 游骑：圆角飞镖
-  bake(TEX.scout, S, S, () => {
-    fillShape(
-      [
-        [32, 17],
-        [5, 7],
-        [11, 17],
-        [5, 27],
-      ],
-      6,
-    )
-  })
+  bakeShip(TEX.scout, 'ship-scout')
+  bakeShip(TEX.guard, 'ship-guard')
+  bakeShip(TEX.striker, 'ship-striker')
+  bakeShip(TEX.drone, 'ship-drone')
+  bakeShip(TEX.colony, 'ship-colony')
+  bakeShip(TEX.jammer, 'ship-jammer')
 
-  // 铁壁：圆角六边形（实心）
-  bake(TEX.guard, S, S, () => {
-    fillShape(hexagon(17, 17, 11), 4.5)
-  })
-
-  // 歼击：圆角箭头
-  bake(TEX.striker, S, S, () => {
-    fillShape(
-      [
-        [32, 17],
-        [6, 6],
-        [12, 17],
-        [6, 28],
-      ],
-      6,
-    )
-  })
-
-  // 蜂群母体：六边形蜂窝（外框 + 内圈格线）
-  bake(TEX.drone, S, S, () => {
-    g.fillStyle(WHITE, 1)
-    g.lineStyle(1.2, EDGE, 1)
-    pathFromOutline(g, roundedOutline(hexagon(17, 17, 10.5), 2.5))
-    g.fillPath()
-    g.strokePath()
-
-    g.lineStyle(1.2, EDGE, 1)
-    pathFromOutline(g, roundedOutline(hexagon(17, 17, 5.5), 1.6))
-    g.strokePath()
-  })
-
-  // 蜂群子体：更小的圆
-  bake(TEX.droneChild, 18, 18, () => {
-    g.fillStyle(WHITE, 1)
-    g.lineStyle(1.2, EDGE, 1)
-    g.fillCircle(9, 9, 3.4)
-    g.strokeCircle(9, 9, 3.4)
-  })
-
-  // 殖民船：圆角方块
-  bake(TEX.colony, S, S, () => {
-    g.fillStyle(WHITE, 1)
-    g.lineStyle(1.2, EDGE, 1)
-    g.fillRoundedRect(7, 7, 20, 20, 5)
-    g.strokeRoundedRect(7, 7, 20, 20, 5)
-  })
-
-  // 干扰舰：圆角菱形（实心）
-  bake(TEX.jammer, S, S, () => {
-    fillShape(
-      [
-        [28, 17],
-        [17, 6],
-        [6, 17],
-        [17, 28],
-      ],
-      5,
-    )
-  })
+  // 蜂群子体：与母舰同语言的小圆舱
+  bakeShip(TEX.droneChild, 'ship-droneChild')
 
   // 粒子火花：2px 点
   bake(TEX.spark, 6, 6, () => {

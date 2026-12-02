@@ -2,12 +2,23 @@
  * 程序化音效：全部用 WebAudio 合成，零音频文件。
  * 高频事件（开火/命中）做节流，避免同屏几百次调用把音频线程打爆。
  */
+const MUTE_KEY = 'stswarm.muted'
+
+/** 静音开关跨刷新保留；用不了 localStorage 时退回默认值 */
+function readMuted(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MUTE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 class Sfx {
   private ctx: AudioContext | null = null
   private master: GainNode | null = null
   private noiseBuffer: AudioBuffer | null = null
   private readonly lastPlay: Record<string, number> = {}
-  private muted = false
+  private muted = readMuted()
 
   private init(): void {
     if (this.ctx) return
@@ -30,6 +41,11 @@ class Sfx {
   setMuted(muted: boolean): void {
     this.muted = muted
     if (this.master) this.master.gain.value = muted ? 0 : 0.35
+    try {
+      localStorage.setItem(MUTE_KEY, muted ? '1' : '0')
+    } catch {
+      /* 隐私模式下忽略 */
+    }
   }
 
   get isMuted(): boolean {

@@ -8,7 +8,7 @@ import { MAX_SLOTS, mergeTierOf } from '../run/roster'
 import type { RunState } from '../store'
 import type { UnitTypeId } from '../sim/types'
 import { UNIT_CSS } from '../view/palette'
-import { setGlyph, statGlyph, unitGlyph } from './glyph'
+import { itemGlyph, setGlyph, unitGlyph } from './glyph'
 
 export const TIER_LABEL = ['', 'I', 'II', 'III', 'IV']
 const RARITY_COLOR: Record<string, string> = {
@@ -40,6 +40,8 @@ export interface ShopCallbacks {
   onPickStarter(typeId: UnitTypeId): void
   onToggleLock(index: number): void
   onToggleLang(): void
+  /** 选择起始机型时返回首页 */
+  onBack(): void
 }
 
 interface SlotNode {
@@ -100,6 +102,7 @@ export class ShopPanel {
   private readonly creditsTag: HTMLSpanElement
   private readonly creditsEl: HTMLSpanElement
   private readonly langBtn: HTMLButtonElement
+  private readonly backBtn: HTMLButtonElement
   private readonly starterWrap: HTMLDivElement
   private readonly slotsWrap: HTMLDivElement
   private readonly slotsSection: HTMLDivElement
@@ -166,7 +169,18 @@ export class ShopPanel {
     this.langBtn.textContent = t().langLabel
     this.langBtn.addEventListener('click', () => this.callbacks.onToggleLang())
 
-    head.append(titleBlock, credits, this.langBtn)
+    // 选起始机型时没有底栏按钮，这里给一条回首页的退路
+    this.backBtn = document.createElement('button')
+    this.backBtn.type = 'button'
+    this.backBtn.className = 'lang-btn'
+    this.backBtn.textContent = t().backHome
+    this.backBtn.addEventListener('click', () => this.callbacks.onBack())
+
+    const headActions = document.createElement('div')
+    headActions.className = 'shop-head-actions'
+    headActions.append(this.backBtn, this.langBtn)
+
+    head.append(titleBlock, credits, headActions)
 
     // ---- 起始机选择
     this.starterWrap = document.createElement('div')
@@ -403,6 +417,8 @@ export class ShopPanel {
     this.supplyTag.textContent = t().supply
     this.creditsTag.textContent = t().credits
     this.langBtn.textContent = t().langLabel
+    this.backBtn.textContent = t().backHome
+    this.backBtn.style.display = mode === 'starter' ? 'inline-flex' : 'none'
     this.starters.forEach(({ root, name, role, desc }, index) => {
       const typeId = UNIT_ORDER[index]
       if (!typeId) return
@@ -506,7 +522,7 @@ export class ShopPanel {
 
       const icon = document.createElement('span')
       icon.className = 'item-icon'
-      icon.append(statGlyph(def.effects[0]?.stat ?? 'keyword'))
+      icon.append(itemGlyph(def.id))
       top.append(icon)
 
       const badge = document.createElement('span')

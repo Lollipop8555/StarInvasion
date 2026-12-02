@@ -121,6 +121,48 @@ describe('Battle 生命周期', () => {
     expect(enemy.owner).toBe(OWNER.enemy)
   })
 
+  it('星球易主后，连着它的管线自动断开', () => {
+    const battle = new Battle({ seed: 11, level: LEVELS[5]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [{ typeId: 'striker', tier: 1, count: 40, topHp: 100 }]
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    // 空驻军 + 最后伤害来自玩家：下一次占领判定就会易主
+    enemy.stacks = []
+    enemy.lastAttacker = OWNER.player
+
+    const lane = battle.addLane(home.id, enemy.id, 1)
+    expect(lane).not.toBeNull()
+
+    for (let i = 0; i < 60 * 3; i++) battle.step(1 / 60)
+
+    expect(enemy.owner).toBe(OWNER.player)
+    // 线在占领那一刻就该断开，而不是继续把进攻方的兵灌进新到手的星
+    expect(lane!.alive).toBe(false)
+    expect(battle.lanes.some((item) => item.id === lane!.id && item.alive)).toBe(false)
+  })
+
+  it('占领后按打进来的机型继续生产，不会写死成歼击机', () => {
+    const battle = new Battle({ seed: 11, level: LEVELS[5]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [{ typeId: 'drone', tier: 1, count: 40, topHp: 100 }]
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    // 留一点守军，让蜂群先飞到战场上再破防，占领时场上才有"进攻机型"可继承
+    enemy.stacks = [{ typeId: 'guard', tier: 1, count: 3, topHp: 100 }]
+    enemy.lastAttacker = OWNER.player
+
+    battle.addLane(home.id, enemy.id, 1)
+    for (let i = 0; i < 60 * 12; i++) battle.step(1 / 60)
+
+    expect(enemy.owner).toBe(OWNER.player)
+    // 用蜂群打下来的星就该继续产蜂群，而不是变成默认机型
+    expect(enemy.activeType).toBe('drone')
+
+    enemy.stacks = []
+    for (let i = 0; i < 60 * 6; i++) battle.step(1 / 60)
+    expect(enemy.stacks.length).toBeGreaterThan(0)
+    expect(enemy.stacks.every((stack) => stack.typeId === 'drone')).toBe(true)
+  })
+
   it('建线后会出兵并飞向目标', () => {
     const battle = makeBattle()
     const home = battle.planets[battle.homePlanetId]!
@@ -371,10 +413,17 @@ describe('管线规则', () => {
 
   it('敌方管线不能被玩家拆掉', () => {
     const battle = makeBattle(9, 3)
-    for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
-
-    const enemyLane = battle.lanes.find((lane) => lane.alive && lane.ownerAB === OWNER.enemy)
-    expect(enemyLane).toBeDefined()
+    let enemyLane = null as { id: number; alive: boolean } | null
+    // AI 出手时机随战况变化，等到它真的拉出一条线为止
+    for (let i = 0; i < 60 * 90 && !enemyLane; i++) {
+      battle.step(1 / 60)
+      enemyLane =
+        battle.lanes.find(
+          (lane) =>
+            lane.alive && (lane.ownerAB === OWNER.enemy || lane.ownerBA === OWNER.enemy),
+        ) ?? null
+    }
+    expect(enemyLane).not.toBeNull()
 
     battle.removeLane(enemyLane!.id)
     expect(enemyLane!.alive).toBe(true)
@@ -418,7 +467,10 @@ describe('管线规则', () => {
     const battle = makeBattle(9, 3)
     for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
 
-    const enemyLane = battle.lanes.find((lane) => lane.alive && lane.ownerAB === OWNER.enemy)
+    // 找一条只有敌方方向在输兵的线；双向线（守军反攻）本来就属于双方
+    const enemyLane = battle.lanes.find(
+      (lane) => lane.alive && lane.ownerAB === OWNER.enemy && lane.ownerBA === null,
+    )
     if (!enemyLane) return
 
     const from = battle.planets[enemyLane.a]!

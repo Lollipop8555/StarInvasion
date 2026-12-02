@@ -19,6 +19,7 @@ export const ICONS = {
   sound:
     '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 5.4h2.6L8 2.8v8.4L4.6 8.6H2z"/><path d="M9.7 5.1a2.7 2.7 0 0 1 0 3.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
   mute: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 5.4h2.6L8 2.8v8.4L4.6 8.6H2z"/><path d="M9.6 5.4l3 3.2M12.6 5.4l-3 3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  exit: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M6 2.4H3.6a1 1 0 0 0-1 1v7.2a1 1 0 0 0 1 1H6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M8.3 4.6 10.9 7l-2.6 2.4M5 7h5.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 } as const
 
 export interface HudState {
@@ -36,6 +37,8 @@ export interface HudControlState {
 export interface HudCallbacks {
   onSpeed(): void
   onPause(): void
+  /** 放弃本场战果，回到首页 */
+  onExit(): void
 }
 
 export interface HudOptions {
@@ -96,7 +99,13 @@ export class Hud {
     this.pauseBtn.innerHTML = ICONS.pause
     this.pauseBtn.title = t().pause
     this.pauseBtn.addEventListener('click', () => callbacks.onPause())
-    controls.append(this.speedBtn, this.pauseBtn)
+    const exitBtn = el('button', 'hud-btn hud-btn--exit')
+    exitBtn.type = 'button'
+    exitBtn.innerHTML = ICONS.exit
+    exitBtn.title = t().abandon
+    exitBtn.setAttribute('aria-label', t().abandon)
+    exitBtn.addEventListener('click', () => callbacks.onExit())
+    controls.append(this.speedBtn, this.pauseBtn, exitBtn)
 
     this.root.append(idCell, forceCell, this.statusEl, controls)
     parent.append(this.root)

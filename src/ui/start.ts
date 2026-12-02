@@ -13,16 +13,39 @@ export interface StartCallbacks {
   onToggleLang(): void
 }
 
-/** 开始页：标题 + 继续/新游戏 + 战绩 + 语言切换 */
+/** 标题左侧的几何徽记：三棱星，和战场里的舰船同一套语言 */
+const MARK = `<svg viewBox="0 0 28 28" aria-hidden="true" fill="none">
+  <path d="M14 3 25 22H3z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M14 10.5 19.5 20h-11z" fill="currentColor" opacity="0.35"/>
+</svg>`
+
+const GO = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none">
+  <path d="M6.2 3.6 10.6 8l-4.4 4.4" stroke="currentColor" stroke-width="1.5"
+    stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`
+
+/** 继续游戏按钮上的进度信息：文案在 render() 里现算，切语言才不会中英混排 */
+export interface StartRunInfo {
+  name: string
+  battleIndex: number
+  fought: number
+  total: number
+}
+
+/** 开始页：标题 + 菜单 + 战绩/图鉴/玩法 + 语言切换 */
 export class StartPanel {
   readonly root: HTMLDivElement
   private readonly callbacks: StartCallbacks
   private readonly langBtn: HTMLButtonElement
   private readonly soundBtn: HTMLButtonElement
-  private readonly titleEl: HTMLHeadingElement
   private readonly kickerEl: HTMLDivElement
+  private readonly titleEl: HTMLHeadingElement
   private readonly subEl: HTMLParagraphElement
+  private readonly chipsEl: HTMLDivElement
+  private readonly footEl: HTMLDivElement
   private readonly primaryBtn: HTMLButtonElement
+  private readonly primaryLabel: HTMLSpanElement
+  private readonly primaryMeta: HTMLSpanElement
   private readonly newBtn: HTMLButtonElement
   private readonly recordsBtn: HTMLButtonElement
   private readonly codexBtn: HTMLButtonElement
@@ -39,19 +62,19 @@ export class StartPanel {
   private readonly confirmOk: HTMLButtonElement
   private readonly onKeyDown: (event: KeyboardEvent) => void
   private hasRun: boolean
-  private readonly runLabel: string
+  private readonly runInfo: StartRunInfo | null
   private legacyVisible: boolean
 
   constructor(
     parent: HTMLElement,
     hasRun: boolean,
-    runLabel: string,
+    runInfo: StartRunInfo | null,
     callbacks: StartCallbacks,
     hasLegacy = false,
   ) {
     this.callbacks = callbacks
     this.hasRun = hasRun
-    this.runLabel = runLabel
+    this.runInfo = runInfo
     this.legacyVisible = hasLegacy
 
     this.root = document.createElement('div')
@@ -74,22 +97,45 @@ export class StartPanel {
     const body = document.createElement('div')
     body.className = 'start-body'
 
+    // 徽记 + 英文小标题
+    const brand = document.createElement('div')
+    brand.className = 'start-brand'
+    const mark = document.createElement('span')
+    mark.className = 'start-mark'
+    mark.innerHTML = MARK
     this.kickerEl = document.createElement('div')
     this.kickerEl.className = 'start-kicker'
+    brand.append(mark, this.kickerEl)
+
     this.titleEl = document.createElement('h1')
     this.titleEl.className = 'start-title'
     this.subEl = document.createElement('p')
     this.subEl.className = 'start-sub'
 
+    // 题材标签：让首页更像一张游戏封面，而不是一个说明页
+    this.chipsEl = document.createElement('div')
+    this.chipsEl.className = 'start-chips'
+
     const actions = document.createElement('div')
     actions.className = 'start-actions'
     this.primaryBtn = document.createElement('button')
     this.primaryBtn.type = 'button'
-    this.primaryBtn.className = 'start-btn start-btn--primary'
+    this.primaryBtn.className = 'start-btn start-btn--primary start-primary'
+    this.primaryLabel = document.createElement('span')
+    this.primaryLabel.className = 'start-primary-label'
+    this.primaryMeta = document.createElement('span')
+    this.primaryMeta.className = 'start-primary-meta'
+    const go = document.createElement('span')
+    go.className = 'start-primary-go'
+    go.innerHTML = GO
+    this.primaryBtn.append(this.primaryLabel, this.primaryMeta, go)
     this.primaryBtn.addEventListener('click', () => {
       if (this.hasRun) this.callbacks.onContinue()
       else this.callbacks.onStart()
     })
+
+    const menu = document.createElement('div')
+    menu.className = 'start-menu'
     this.newBtn = document.createElement('button')
     this.newBtn.type = 'button'
     this.newBtn.className = 'start-btn'
@@ -106,7 +152,8 @@ export class StartPanel {
     this.guideBtn.type = 'button'
     this.guideBtn.className = 'start-btn'
     this.guideBtn.addEventListener('click', () => this.callbacks.onGuide())
-    actions.append(this.primaryBtn, this.newBtn, this.recordsBtn, this.codexBtn, this.guideBtn)
+    menu.append(this.newBtn, this.recordsBtn, this.codexBtn, this.guideBtn)
+    actions.append(this.primaryBtn, menu)
 
     // 旧版存档提示
     this.legacyEl = document.createElement('div')
@@ -134,8 +181,12 @@ export class StartPanel {
     this.legacyOkEl = legacyOk
     this.legacyStartEl = legacyStart
 
-    body.append(this.kickerEl, this.titleEl, this.subEl, actions, this.legacyEl)
-    this.root.append(this.soundBtn, this.langBtn, body)
+    body.append(brand, this.titleEl, this.chipsEl, this.subEl, actions, this.legacyEl)
+
+    this.footEl = document.createElement('div')
+    this.footEl.className = 'start-foot'
+
+    this.root.append(this.soundBtn, this.langBtn, body, this.footEl)
 
     // 新游戏确认
     this.confirmEl = document.createElement('div')
@@ -187,9 +238,37 @@ export class StartPanel {
     this.kickerEl.textContent = dict.startKicker
     this.titleEl.textContent = dict.startTitle
     this.subEl.textContent = dict.startSubtitle
-    this.primaryBtn.textContent = this.hasRun
-      ? `${dict.startContinue}${this.runLabel ? ` · ${this.runLabel}` : ''}`
-      : dict.startNew
+    this.footEl.textContent = dict.startFoot
+
+    // 题材标签：纯装饰，跟随语言切换
+    const chips = dict.startChips
+    if (this.chipsEl.childElementCount !== chips.length) {
+      this.chipsEl.textContent = ''
+      for (const _ of chips) {
+        const chip = document.createElement('span')
+        chip.className = 'start-chip'
+        this.chipsEl.append(chip)
+      }
+    }
+    chips.forEach((text, index) => {
+      const chip = this.chipsEl.children[index]
+      if (chip) chip.textContent = text
+    })
+
+    this.primaryLabel.textContent = this.hasRun ? dict.startContinue : dict.startNew
+    const info = this.hasRun ? this.runInfo : null
+    const meta = info
+      ? [
+          info.name,
+          dict.battleNo(info.battleIndex + 1),
+          dict.recordHint(info.fought, info.total),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : ''
+    this.primaryMeta.textContent = meta
+    this.primaryMeta.style.display = meta ? 'block' : 'none'
+
     this.newBtn.textContent = dict.startNewRun
     this.newBtn.style.display = this.hasRun ? 'inline-flex' : 'none'
     this.recordsBtn.textContent = dict.records

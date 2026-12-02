@@ -6,10 +6,17 @@ import { ownerColor } from '../view/palette'
 
 const WIDTH = 196
 const HEIGHT = Math.round((WIDTH * WORLD_HEIGHT) / WORLD_WIDTH)
-const SCALE_X = WIDTH / WORLD_WIDTH
-const SCALE_Y = HEIGHT / WORLD_HEIGHT
+const ASPECT = WIDTH / HEIGHT
 
 export interface ViewRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** 小地图覆盖的世界范围：经典关卡是整个世界，银河战场是战场包围盒 */
+export interface MapBounds {
   x: number
   y: number
   w: number
@@ -22,9 +29,12 @@ export class Minimap {
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly coordEl: HTMLSpanElement
+  private readonly onJump: (x: number, y: number) => void
+  private bounds: MapBounds = { x: 0, y: 0, w: WORLD_WIDTH, h: WORLD_HEIGHT }
   private accumulator = 0
 
   constructor(parent: HTMLElement, onJump: (x: number, y: number) => void) {
+    this.onJump = onJump
     this.root = document.createElement('div')
     this.root.className = 'minimap panel'
 
@@ -51,10 +61,30 @@ export class Minimap {
 
     this.canvas.addEventListener('pointerdown', (event) => {
       const rect = this.canvas.getBoundingClientRect()
-      const x = ((event.clientX - rect.left) / rect.width) * WORLD_WIDTH
-      const y = ((event.clientY - rect.top) / rect.height) * WORLD_HEIGHT
-      onJump(x, y)
+      this.onJump(
+        this.bounds.x + ((event.clientX - rect.left) / rect.width) * this.bounds.w,
+        this.bounds.y + ((event.clientY - rect.top) / rect.height) * this.bounds.h,
+      )
     })
+  }
+
+  /**
+   * 设定小地图覆盖的世界范围。
+   * 银河战场的坐标远超经典世界的 1600×900，必须按战场包围盒缩放，
+   * 否则所有星球都会画到画布外面。
+   */
+  setBounds(bounds: MapBounds): void {
+    let w = Math.max(1, bounds.w)
+    let h = Math.max(1, bounds.h)
+    // 保持与小地图画布一致的比例，避免星球圆点被拉扁
+    if (w / h > ASPECT) h = w / ASPECT
+    else w = h * ASPECT
+    this.bounds = {
+      x: bounds.x + (bounds.w - w) / 2,
+      y: bounds.y + (bounds.h - h) / 2,
+      w,
+      h,
+    }
   }
 
   setVisible(visible: boolean): void {
@@ -69,6 +99,11 @@ export class Minimap {
 
     const ctx = this.ctx
     ctx.clearRect(0, 0, WIDTH, HEIGHT)
+
+    const sx = WIDTH / this.bounds.w
+    const sy = HEIGHT / this.bounds.h
+    const px = (x: number): number => (x - this.bounds.x) * sx
+    const py = (y: number): number => (y - this.bounds.y) * sy
 
     ctx.fillStyle = '#000000'
     ctx.fillRect(0, 0, WIDTH, HEIGHT)
@@ -101,8 +136,8 @@ export class Minimap {
       ctx.strokeStyle = owner === 0 ? 'rgba(155, 216, 242, 0.5)' : 'rgba(247, 168, 184, 0.5)'
       ctx.lineWidth = 1
       ctx.beginPath()
-      ctx.moveTo(from.x * SCALE_X, from.y * SCALE_Y)
-      ctx.lineTo(to.x * SCALE_X, to.y * SCALE_Y)
+      ctx.moveTo(px(from.x), py(from.y))
+      ctx.lineTo(px(to.x), py(to.y))
       ctx.stroke()
     }
 
@@ -110,8 +145,8 @@ export class Minimap {
     for (const planet of battle.planets) {
       const color = ownerColor(planet.owner)
       const hex = `#${color.toString(16).padStart(6, '0')}`
-      const x = planet.x * SCALE_X
-      const y = planet.y * SCALE_Y
+      const x = px(planet.x)
+      const y = py(planet.y)
 
       ctx.fillStyle = hex
       ctx.beginPath()
@@ -141,10 +176,10 @@ export class Minimap {
       ctx.strokeStyle = 'rgba(246, 242, 234, 0.35)'
       ctx.lineWidth = 1
       ctx.strokeRect(
-        view.x * SCALE_X,
-        view.y * SCALE_Y,
-        Math.max(4, view.w * SCALE_X),
-        Math.max(4, view.h * SCALE_Y),
+        px(view.x),
+        py(view.y),
+        Math.max(4, view.w * sx),
+        Math.max(4, view.h * sy),
       )
     }
 

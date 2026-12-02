@@ -27,6 +27,7 @@ export interface UnitDef {
   /** 基础攻击（点） */
   atk: number
   speed: number
+  /** 基础攻击间隔（秒）：统一 500ms 一次，成长与道具再往上叠 */
   atkCd: number
   range: number
   /** 命中半径：越大越容易被击中 */
@@ -60,7 +61,7 @@ export const UNITS: Record<UnitTypeId, UnitDef> = {
     hp: 1,
     atk: 1,
     speed: 240,
-    atkCd: 0.9,
+    atkCd: 0.5,
     range: 22,
     hitR: 5,
     acquire: 78,
@@ -84,7 +85,7 @@ export const UNITS: Record<UnitTypeId, UnitDef> = {
     hp: 1,
     atk: 1,
     speed: 95,
-    atkCd: 1.1,
+    atkCd: 0.5,
     range: 22,
     hitR: 10,
     acquire: 68,
@@ -108,7 +109,7 @@ export const UNITS: Record<UnitTypeId, UnitDef> = {
     hp: 1,
     atk: 1,
     speed: 155,
-    atkCd: 0.9,
+    atkCd: 0.5,
     range: 26,
     hitR: 7,
     acquire: 86,
@@ -132,7 +133,7 @@ export const UNITS: Record<UnitTypeId, UnitDef> = {
     hp: 1,
     atk: 1,
     speed: 145,
-    atkCd: 1,
+    atkCd: 0.5,
     range: 22,
     hitR: 8,
     acquire: 68,
@@ -156,7 +157,7 @@ export const UNITS: Record<UnitTypeId, UnitDef> = {
     hp: 1,
     atk: 1,
     speed: 85,
-    atkCd: 1.2,
+    atkCd: 0.5,
     range: 20,
     hitR: 9,
     acquire: 58,
@@ -180,7 +181,7 @@ export const UNITS: Record<UnitTypeId, UnitDef> = {
     hp: 1,
     atk: 1,
     speed: 130,
-    atkCd: 1,
+    atkCd: 0.5,
     range: 24,
     hitR: 7,
     acquire: 72,
