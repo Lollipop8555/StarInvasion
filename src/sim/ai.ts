@@ -41,6 +41,8 @@ export interface TargetOptions {
   focusAnchor?: boolean
   /** 抓玩家远征后留下的空星 */
   expedition?: ReadonlySet<number>
+  /** 本次可投入的兵力（驻军 − 保留量）；用于"打不打得动"的可行性衰减 */
+  available?: number
 }
 
 /**
@@ -65,9 +67,16 @@ export function pickTarget(
     const gold = planet.gold ? (options.preferResource ? 1.8 : 1.5) : 1
     const resource = planet.resource && !planet.gold ? (options.preferResource ? 1.5 : 1.1) : 1
     const priority = planet.owner === OWNER.player ? 1.15 : 1
+    // 中立星：打下来直接变成产能，值得优先抢
+    const neutral = planet.owner === OWNER.neutral ? 1.35 : 1
     const anchor = options.focusAnchor && planet.home ? 1.4 : 1
     const expedition = options.expedition?.has(planet.id) ? 1.35 : 1
-    const score = weakness * proximity * gold * resource * priority * anchor * expedition
+    // 可行性：可投入兵力远少于守军时，别把兵送进去
+    const available = options.available
+    const feasibility =
+      available === undefined ? 1 : available / (available + strength * 0.6 + 2)
+    const score =
+      weakness * proximity * gold * resource * priority * neutral * anchor * expedition * feasibility
 
     if (score > bestScore) {
       bestScore = score

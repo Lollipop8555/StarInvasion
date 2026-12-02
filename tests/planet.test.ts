@@ -22,6 +22,8 @@ function makePlanet(overrides: Partial<Planet> = {}): Planet {
     frozenUntil: 0,
     swarmReturnBuffer: 0,
     lastAttacker: OWNER.neutral,
+    siegeBy: null,
+    siegeTimer: 0,
     ...overrides,
     colonyMark: overrides.colonyMark ?? null,
   }

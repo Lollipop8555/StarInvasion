@@ -11,6 +11,12 @@ export const TEX = {
   droneChild: 'unit-drone-child',
   colony: 'unit-colony',
   jammer: 'unit-jammer',
+  lancer: 'unit-lancer',
+  bastion: 'unit-bastion',
+  wraith: 'unit-wraith',
+  salvager: 'unit-salvager',
+  warden: 'unit-warden',
+  arc: 'unit-arc',
   spark: 'fx-spark',
 } as const
 
@@ -68,6 +74,9 @@ function drawShape(g: Phaser.GameObjects.Graphics, shapeId: string): void {
         g.strokeCircle(cx, cy, part.r * MAP)
         break
       }
+      case 'raw':
+        // 图标包路径只用于 DOM 图标（商店/图鉴），不参与飞船纹理烘焙
+        break
     }
   }
 }
@@ -91,6 +100,12 @@ export function bakeTextures(scene: Phaser.Scene): void {
   bakeShip(TEX.drone, 'ship-drone')
   bakeShip(TEX.colony, 'ship-colony')
   bakeShip(TEX.jammer, 'ship-jammer')
+  bakeShip(TEX.lancer, 'ship-lancer')
+  bakeShip(TEX.bastion, 'ship-bastion')
+  bakeShip(TEX.wraith, 'ship-wraith')
+  bakeShip(TEX.salvager, 'ship-salvager')
+  bakeShip(TEX.warden, 'ship-warden')
+  bakeShip(TEX.arc, 'ship-arc')
 
   // 蜂群子体：与母舰同语言的小圆舱
   bakeShip(TEX.droneChild, 'ship-droneChild')

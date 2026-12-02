@@ -1,9 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { childAtk, childHp, hiveUnitCost, splitTotal } from '../src/sim/swarm'
+import {
+  CHILD_ATK_BASE,
+  CHILD_HP_BASE,
+  SPLIT_CHARGE,
+  SPLIT_CHARGE_HIT_R,
+  SPLIT_CHARGE_SPEED,
+  SPLIT_MELEE_RANGE,
+  canBloomOnDeath,
+  canSplit,
+  chargeHitR,
+  chargeSpeed,
+  childAtk,
+  childHp,
+  hiveUnitCost,
+  isCharging,
+  splitTotal,
+} from '../src/sim/swarm'
 import { FP } from '../src/sim/math'
 import { computeWaypoint } from '../src/sim/tactics'
 import type { Planet, Ship } from '../src/sim/types'
 import { OWNER } from '../src/sim/types'
+import { SIEGE_TIME } from '../src/constants'
 import { LEVELS } from '../src/data/levels'
 import { Battle } from '../src/sim/battle'
 
@@ -42,6 +59,15 @@ function makeShip(overrides: Partial<Ship> = {}): Ship {
     waypointX: 0,
     waypointY: 0,
     splitLeft: 0,
+    splitCharge: 0,
+    splitArmed: false,
+    pierce: 0,
+    splash: 0,
+    slow: 0,
+    disable: 0,
+    capture: 0,
+    slowUntil: 0,
+    slowFactor: 1,
     ...overrides,
   }
 }
@@ -63,6 +89,8 @@ const PLANET: Planet = {
   frozenUntil: 0,
   swarmReturnBuffer: 0,
   lastAttacker: OWNER.enemy,
+  siegeBy: null,
+  siegeTimer: 0,
   colonyMark: null,
 }
 
@@ -75,17 +103,57 @@ describe('蜂群分裂数学', () => {
   })
 
   it('子体继承母体成长但衰减极大', () => {
-    expect(childHp(FP)).toBe(FP)
-    expect(childAtk(FP)).toBe(FP)
-    // 母体 2 点血（200）时子体只有 1.15 点
-    expect(childHp(200)).toBe(115)
-    expect(childAtk(200)).toBe(125)
+    // 满血母体分裂：子体只有七成血、四成攻击，挨一记满额攻击就散架
+    expect(childHp(FP)).toBe(CHILD_HP_BASE)
+    expect(childAtk(FP)).toBe(CHILD_ATK_BASE)
+    // 母体 2 点血（200）时子体只有 0.85 点
+    expect(childHp(200)).toBe(85)
+    expect(childAtk(200)).toBe(60)
   })
 
   it('回巢换回一个母体所需子体数 = k^阶', () => {
     expect(hiveUnitCost(1)).toBe(2)
     expect(hiveUnitCost(3)).toBe(8)
     expect(hiveUnitCost(4, 3)).toBe(81)
+  })
+})
+
+describe('分裂前摇与狙击窗口', () => {
+  const mother = (overrides: Partial<Ship> = {}): Ship =>
+    makeShip({ typeId: 'drone', splitLeft: 2, splitArmed: false, splitCharge: 0, ...overrides })
+
+  it('没察觉敌人时可以随时裂变：开进空星扩张产能不受影响', () => {
+    expect(canSplit(mother())).toBe(true)
+  })
+
+  it('察觉敌人后必须先攒够准备时间才能裂变', () => {
+    const ship = mother({ splitArmed: true })
+    expect(canSplit(ship)).toBe(false)
+    ship.splitCharge = SPLIT_CHARGE - 0.01
+    expect(canSplit(ship)).toBe(false)
+    ship.splitCharge = SPLIT_CHARGE
+    expect(canSplit(ship)).toBe(true)
+  })
+
+  it('前摇期移速下降、命中体积变大（更容易被点掉）', () => {
+    const ship = mother({ splitArmed: true, speed: 100, hitR: 8 })
+    expect(isCharging(ship)).toBe(true)
+    expect(chargeSpeed(ship)).toBeCloseTo(100 * SPLIT_CHARGE_SPEED, 6)
+    expect(chargeHitR(ship)).toBe(8 + SPLIT_CHARGE_HIT_R)
+
+    // 攒够之后恢复正常，不再白白挨打
+    ship.splitCharge = SPLIT_CHARGE
+    expect(isCharging(ship)).toBe(false)
+    expect(chargeSpeed(ship)).toBe(100)
+    expect(chargeHitR(ship)).toBe(8)
+  })
+
+  it('近身击杀母体仍会仓促裂变，远程击杀直接把链砍断', () => {
+    const ship = mother()
+    expect(canBloomOnDeath(ship, SPLIT_MELEE_RANGE - 1)).toBe(true)
+    expect(canBloomOnDeath(ship, SPLIT_MELEE_RANGE + 1)).toBe(false)
+    // 已经没有分裂代数了，怎么死都不会再爆出子体
+    expect(canBloomOnDeath(mother({ splitLeft: 0 }), 10)).toBe(false)
   })
 })
 
@@ -150,10 +218,12 @@ describe('殖民船占领加成', () => {
     const battle = new Battle({ seed: 5, level: LEVELS[0]! })
     const enemy = battle.planets.find((p) => p.owner === OWNER.enemy)!
     enemy.stacks.length = 0
+    enemy.baseProd = 0
     enemy.lastAttacker = OWNER.player
     enemy.colonyMark = OWNER.player
-
-    battle.step(1 / 60)
+    // 围困计时走满才算占领
+    battle.zones[enemy.id]!.occupancy[OWNER.player] = 1
+    for (let i = 0; i < 60 * (SIEGE_TIME + 1); i++) battle.step(1 / 60)
     expect(enemy.owner).toBe(OWNER.player)
     const colony = enemy.stacks.find((s) => s.typeId === 'colony')
     expect(colony?.count).toBe(5)

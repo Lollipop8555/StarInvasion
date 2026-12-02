@@ -72,16 +72,25 @@ export class Minimap {
    * 设定小地图覆盖的世界范围。
    * 银河战场的坐标远超经典世界的 1600×900，必须按战场包围盒缩放，
    * 否则所有星球都会画到画布外面。
+   *
+   * 包围盒是按星球中心算的，外圈星球会贴着画布边缘，圆点/资源环被裁掉一半。
+   * 这里统一留 6% 安全边距，让最外圈的行星标记也完整可见。
    */
   setBounds(bounds: MapBounds): void {
-    let w = Math.max(1, bounds.w)
-    let h = Math.max(1, bounds.h)
+    const pad = Math.max(bounds.w, bounds.h) * 0.06
+    const rawX = bounds.x - pad
+    const rawY = bounds.y - pad
+    const rawW = Math.max(1, bounds.w + pad * 2)
+    const rawH = Math.max(1, bounds.h + pad * 2)
+
+    let w = rawW
+    let h = rawH
     // 保持与小地图画布一致的比例，避免星球圆点被拉扁
     if (w / h > ASPECT) h = w / ASPECT
     else w = h * ASPECT
     this.bounds = {
-      x: bounds.x + (bounds.w - w) / 2,
-      y: bounds.y + (bounds.h - h) / 2,
+      x: rawX + (rawW - w) / 2,
+      y: rawY + (rawH - h) / 2,
       w,
       h,
     }

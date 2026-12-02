@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applySoftCap } from '../src/data/stats'
+import { UNITS } from '../src/data/units'
 import { accumulate, resolveStats } from '../src/sim/resolve'
 
 describe('道具 → 属性解析', () => {
@@ -8,13 +9,13 @@ describe('道具 → 属性解析', () => {
 
     const guard = resolveStats('guard', 1, mods)
     // 0.25 × 2.0 = +50%
-    expect(guard.hp).toBeCloseTo(1.5, 4)
+    expect(guard.hp).toBeCloseTo(UNITS.guard.hp * 1.5, 4)
     // 护甲 1 × 2.0 = +2
     expect(guard.armor).toBeCloseTo(2, 4)
 
     const drone = resolveStats('drone', 1, mods)
     // 0.25 × 0.08 = +2%
-    expect(drone.hp).toBeCloseTo(1.02, 4)
+    expect(drone.hp).toBeCloseTo(UNITS.drone.hp * 1.02, 4)
     // 护甲 1 × 0.05 = 0.05 → 低于平坦阈值被抹零
     expect(drone.armor).toBe(0)
   })
@@ -24,7 +25,7 @@ describe('道具 → 属性解析', () => {
     const mods = accumulate([{ id: 'plasma', count: 30 }])
     const striker = resolveStats('striker', 1, mods)
     const capped = 2.5 + (8.1 - 2.5) * 0.3
-    expect(striker.atk).toBeCloseTo(1 * (1 + capped), 3)
+    expect(striker.atk).toBeCloseTo(UNITS.striker.atk * (1 + capped), 3)
   })
 
   it('抹零阈值：小于 1% 的增量直接为 0', () => {
@@ -37,7 +38,7 @@ describe('道具 → 属性解析', () => {
     const mods = accumulate([{ id: 'heavy-frame', count: 1 }])
     const tier4 = resolveStats('guard', 4, mods)
     // 基础 1 × (1 + 1.0×3) × (1 + 0.5)
-    expect(tier4.hp).toBeCloseTo(4 * 1.5, 4)
+    expect(tier4.hp).toBeCloseTo(UNITS.guard.hp * (1 + UNITS.guard.growth.hp * 3) * 1.5, 4)
   })
 
   it('混编协同协议需要至少 2 种机型', () => {
@@ -45,9 +46,9 @@ describe('道具 → 属性解析', () => {
     const mixed = accumulate([{ id: 'mixed-protocol', count: 1 }], 2)
     const alone = resolveStats('striker', 1, single)
     const together = resolveStats('striker', 1, mixed)
-    expect(alone.atk).toBeCloseTo(1, 4)
-    expect(together.atk).toBeCloseTo(1.25, 4)
-    expect(together.hp).toBeCloseTo(1.25, 4)
+    expect(alone.atk).toBeCloseTo(UNITS.striker.atk, 4)
+    expect(together.atk).toBeCloseTo(UNITS.striker.atk * 1.25, 4)
+    expect(together.hp).toBeCloseTo(UNITS.striker.hp * 1.25, 4)
   })
 
   it('蜂巢催化只提升分裂代数，不影响其他机型', () => {
@@ -66,7 +67,7 @@ describe('道具 → 属性解析', () => {
     const mods = accumulate([{ id: 'warp-engine', count: 1 }])
     const colony = resolveStats('colony', 1, mods)
     // 生命 −10% × 殖民系数 1.2 = −12%
-    expect(colony.hp).toBeCloseTo(0.88, 4)
+    expect(colony.hp).toBeCloseTo(UNITS.colony.hp * (1 - 0.12), 4)
     expect(colony.hp).toBeGreaterThan(0)
 
     // 叠满 6 层后也不会变成负数

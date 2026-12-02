@@ -11,6 +11,16 @@ export type StatKey =
   | 'armor'
   | 'shield'
   | 'splitGen'
+  /** 穿甲：无视目标护甲的比例（0~1） */
+  | 'pierce'
+  /** 溅射：命中时对周围敌舰造成该比例的伤害（0~1） */
+  | 'splash'
+  /** 减速：命中后让目标移速下降的比例（0~1） */
+  | 'slow'
+  /** 瘫痪：命中后冻结敌方产能的秒数 */
+  | 'disable'
+  /** 占领：接管星球时额外获得的驻军数 */
+  | 'capture'
 
 /** 比值类属性：增量以百分比表示 */
 export const RATIO_STATS: ReadonlySet<StatKey> = new Set([
@@ -21,6 +31,9 @@ export const RATIO_STATS: ReadonlySet<StatKey> = new Set([
   'range',
   'prod',
   'crit',
+  'pierce',
+  'splash',
+  'slow',
 ])
 
 /** 软上限：超过部分只按 30% 折算 */
@@ -35,11 +48,16 @@ export const SOFT_CAPS: Record<StatKey, number> = {
   armor: 999,
   shield: 999,
   splitGen: 2,
+  pierce: 0.8,
+  splash: 0.8,
+  slow: 0.6,
+  disable: 6,
+  capture: 10,
 }
 
 /** 比值属性的抹零阈值：1% */
 export const RATIO_EPSILON = 0.01
-/** 平坦属性（护甲/护盾/分裂代数）的抹零阈值 */
+/** 平坦属性（护甲/护盾/分裂代数/瘫痪/占领）的抹零阈值 */
 export const FLAT_EPSILON = 0.5
 
 export function epsilonFor(stat: StatKey): number {

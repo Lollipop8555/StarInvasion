@@ -23,6 +23,12 @@ const UNIT_TEX: Record<UnitTypeId, string> = {
   drone: TEX.drone,
   colony: TEX.colony,
   jammer: TEX.jammer,
+  lancer: TEX.lancer,
+  bastion: TEX.bastion,
+  wraith: TEX.wraith,
+  salvager: TEX.salvager,
+  warden: TEX.warden,
+  arc: TEX.arc,
 }
 
 interface PlanetDecor {

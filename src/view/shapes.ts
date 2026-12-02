@@ -1,5 +1,6 @@
 import { boundsOf, roundPolygon } from './rounded'
 import type { Point } from './rounded'
+import { ITEM_ICON, LUCIDE_ICONS } from './itemIcons'
 
 /**
  * 图标形状的唯一数据源。
@@ -14,6 +15,8 @@ export type ShapePart =
   | { kind: 'circleFill'; cx: number; cy: number; r: number }
   | { kind: 'line'; points: Point[]; width: number }
   | { kind: 'circleStroke'; cx: number; cy: number; r: number; width: number }
+  /** 原样透传的 SVG path（图标包来源），不做几何归一化 */
+  | { kind: 'raw'; d: string; width: number }
 
 export interface ShapeDef {
   parts: ShapePart[]
@@ -21,7 +24,6 @@ export interface ShapeDef {
 }
 
 const SHIP_BOX = 17.5
-const ITEM_BOX = 16
 const STROKE = 2
 
 // ---------------------------------------------------------------- 平滑曲线采样
@@ -40,27 +42,6 @@ function capsulePoints(x1: number, y1: number, x2: number, y2: number, r: number
   for (let i = 1; i <= steps; i++) {
     const angle = a - Math.PI / 2 - (Math.PI * i) / steps
     pts.push([x1 + Math.cos(angle) * r, y1 + Math.sin(angle) * r])
-  }
-  return pts
-}
-
-function roundedRectPoints(cx: number, cy: number, w: number, h: number, r: number, steps = 6): Point[] {
-  const x0 = cx - w / 2
-  const x1 = cx + w / 2
-  const y0 = cy - h / 2
-  const y1 = cy + h / 2
-  const corners: Array<[number, number, number, number]> = [
-    [x1 - r, y0 + r, -Math.PI / 2, 0],
-    [x1 - r, y1 - r, 0, Math.PI / 2],
-    [x0 + r, y1 - r, Math.PI / 2, Math.PI],
-    [x0 + r, y0 + r, Math.PI, Math.PI * 1.5],
-  ]
-  const pts: Point[] = []
-  for (const [ax, ay, from, to] of corners) {
-    for (let i = 0; i <= steps; i++) {
-      const angle = from + ((to - from) * i) / steps
-      pts.push([ax + Math.cos(angle) * r, ay + Math.sin(angle) * r])
-    }
   }
   return pts
 }
@@ -99,25 +80,6 @@ function arcBandPoints(
   for (let i = 1; i <= capSteps; i++) {
     const angle = start + Math.PI + (Math.PI * i) / capSteps
     pts.push([scx + Math.cos(angle) * cap, scy + Math.sin(angle) * cap])
-  }
-  return pts
-}
-
-function spiralPoints(
-  cx: number,
-  cy: number,
-  fromR: number,
-  toR: number,
-  turns: number,
-  startAngle: number,
-  steps = 40,
-): Point[] {
-  const pts: Point[] = []
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps
-    const r = fromR + (toR - fromR) * t
-    const angle = startAngle + turns * Math.PI * 2 * t
-    pts.push([cx + Math.cos(angle) * r, cy + Math.sin(angle) * r])
   }
   return pts
 }
@@ -184,94 +146,80 @@ const SHIPS: Record<string, ShapeDef> = {
     { kind: 'fill', points: capsulePoints(9, 12, 18, 12, 2) },
   ),
 
+  // 穿刺：三平行枪轨 + 后掠尾翼，细长但和游骑的双尾鳍完全不同。
+  'ship-lancer': parts(SHIP_BOX,
+    { kind: 'fill', points: capsulePoints(8, 12, 21, 12, 1.9) },
+    { kind: 'fill', points: capsulePoints(10, 8, 18, 8, 1.3) },
+    { kind: 'fill', points: capsulePoints(10, 16, 18, 16, 1.3) },
+    { kind: 'fill', points: roundPolygon([[11, 12], [5, 6], [3, 7], [7, 12], [3, 17], [5, 18]], 1.6) },
+  ),
+
+  // 堡垒：厚重炮舰舰体 + 双主炮 + 侧装甲块，方硬但全圆头。
+  'ship-bastion': parts(SHIP_BOX,
+    { kind: 'fill', points: roundPolygon([[17, 12], [14, 7], [7, 7], [5, 10], [5, 14], [7, 17], [14, 17]], 2.2) },
+    { kind: 'fill', points: capsulePoints(15, 9, 22, 9, 1.3) },
+    { kind: 'fill', points: capsulePoints(15, 15, 22, 15, 1.3) },
+    { kind: 'fill', points: roundPolygon([[9, 7], [6, 4], [4, 6], [7, 9]], 1.4) },
+    { kind: 'fill', points: roundPolygon([[9, 17], [6, 20], [4, 18], [7, 15]], 1.4) },
+  ),
+
+  // 幽影：蝠翼掠袭机，中央尖舱 + 两片宽后掠翼，和 X 翼的四片直翼不同。
+  'ship-wraith': parts(SHIP_BOX,
+    { kind: 'fill', points: roundPolygon([[20, 12], [10, 6], [5, 8], [12, 12]], 1.8) },
+    { kind: 'fill', points: roundPolygon([[20, 12], [10, 18], [5, 16], [12, 12]], 1.8) },
+    { kind: 'fill', points: roundPolygon([[18, 12], [12, 9], [8, 12], [12, 15]], 1.8) },
+  ),
+
+  // 回收：工程拖船舰体 + 前方双机械爪，维修定位一眼可辨。
+  'ship-salvager': parts(SHIP_BOX,
+    { kind: 'fill', points: roundPolygon([[18, 12], [13, 8], [7, 8], [5, 12], [7, 16], [13, 16]], 2) },
+    { kind: 'fill', points: capsulePoints(12, 9, 18, 5, 1.5) },
+    { kind: 'fill', points: capsulePoints(12, 15, 18, 19, 1.5) },
+    { kind: 'fill', points: roundPolygon([[18, 5], [21, 4], [20, 7], [17, 7]], 1.2) },
+    { kind: 'fill', points: roundPolygon([[18, 19], [21, 20], [20, 17], [17, 17]], 1.2) },
+  ),
+
+  // 翼卫：向前张开的双翼叉架 + 后部横梁，护航编队形态。
+  'ship-warden': parts(SHIP_BOX,
+    { kind: 'fill', points: capsulePoints(8, 7, 20, 9.5, 1.8) },
+    { kind: 'fill', points: capsulePoints(8, 17, 20, 14.5, 1.8) },
+    { kind: 'fill', points: capsulePoints(7, 7, 7, 17, 1.8) },
+  ),
+
+  // 弧光：圆头三角炮体 + 四根细速射管，和堡垒的粗双炮完全不同。
+  'ship-arc': parts(SHIP_BOX,
+    { kind: 'fill', points: roundPolygon([[18, 12], [13, 6.5], [5, 8], [4, 12], [5, 16], [13, 17.5]], 2.4) },
+    { kind: 'fill', points: capsulePoints(13, 9, 22, 9, 0.8) },
+    { kind: 'fill', points: capsulePoints(13, 11, 22, 11, 0.8) },
+    { kind: 'fill', points: capsulePoints(13, 13, 22, 13, 0.8) },
+    { kind: 'fill', points: capsulePoints(13, 15, 22, 15, 0.8) },
+  ),
+
+  // 蜂群子体：分裂产物，必须一眼看出比母体小，
+  // 纯实心圆面积感强，尺寸要压到母体的一半左右
   'ship-droneChild': {
     parts: [{ kind: 'circleFill', cx: 12, cy: 12, r: 6 }],
-    box: 12,
+    box: 7,
   },
 }
 
 // ---------------------------------------------------------------- 道具
 
-const ITEMS: Record<string, ShapeDef> = {
-  // 曲率引擎：圆角引擎舱 + 三道圆尾焰
-  'item-warp-engine': parts(ITEM_BOX,
-    { kind: 'line', points: roundedRectPoints(10, 12, 9, 10, 2.5), width: STROKE },
-    { kind: 'line', points: [[15, 9], [20, 7]], width: STROKE },
-    { kind: 'line', points: [[15, 12], [21, 12]], width: STROKE },
-    { kind: 'line', points: [[15, 15], [20, 17]], width: STROKE },
-    { kind: 'circleFill', cx: 10, cy: 12, r: 2.2 },
-  ),
-
-  // 纳米流水线：三颗圆节点串在圆头线上
-  'item-nano-line': parts(ITEM_BOX,
-    { kind: 'line', points: [[8, 12], [16, 12]], width: STROKE },
-    { kind: 'circleStroke', cx: 5.5, cy: 12, r: 2.5, width: STROKE },
-    { kind: 'circleStroke', cx: 12, cy: 12, r: 2.5, width: STROKE },
-    { kind: 'circleStroke', cx: 18.5, cy: 12, r: 2.5, width: STROKE },
-  ),
-
-  // 等离子：单环 + 核心
-  'item-plasma': parts(ITEM_BOX,
-    { kind: 'circleStroke', cx: 12, cy: 12, r: 7, width: STROKE },
-    { kind: 'circleFill', cx: 12, cy: 12, r: 2.4 },
-  ),
-
-  // 加特林：三根圆头枪管 + 圆形机匣
-  'item-gatling': parts(ITEM_BOX,
-    { kind: 'line', points: [[7, 8], [19, 8]], width: STROKE },
-    { kind: 'line', points: [[7, 12], [17, 12]], width: STROKE },
-    { kind: 'line', points: [[7, 16], [19, 16]], width: STROKE },
-    { kind: 'circleFill', cx: 5, cy: 12, r: 3 },
-  ),
-
-  // 重装骨架：两个圆角框架 + 中梁
-  'item-heavy-frame': parts(ITEM_BOX,
-    { kind: 'line', points: roundedRectPoints(8, 12, 8, 14, 2.5), width: STROKE },
-    { kind: 'line', points: roundedRectPoints(16, 12, 8, 14, 2.5), width: STROKE },
-    { kind: 'line', points: [[6, 12], [18, 12]], width: STROKE },
-  ),
-
-  // 精密瞄具：圆环 + 四段圆头刻度
-  'item-scope': parts(ITEM_BOX,
-    { kind: 'circleStroke', cx: 12, cy: 12, r: 7, width: STROKE },
-    { kind: 'line', points: [[12, 2], [12, 5]], width: STROKE },
-    { kind: 'line', points: [[12, 19], [12, 22]], width: STROKE },
-    { kind: 'line', points: [[2, 12], [5, 12]], width: STROKE },
-    { kind: 'line', points: [[19, 12], [22, 12]], width: STROKE },
-  ),
-
-  // 偏导护盾：圆头拱形罩 + 底座 + 核心
-  'item-shield-cap': parts(ITEM_BOX,
-    { kind: 'fill', points: arcBandPoints(12, 12, 9, 6, Math.PI, Math.PI * 2) },
-    { kind: 'line', points: [[5, 18], [19, 18]], width: STROKE },
-    { kind: 'circleFill', cx: 12, cy: 13, r: 2.2 },
-  ),
-
-  // 蜂巢催化：外环 + 三枚圆点
-  'item-hive-catalyst': parts(ITEM_BOX,
-    { kind: 'circleStroke', cx: 12, cy: 12, r: 7, width: STROKE },
-    { kind: 'circleFill', cx: 9, cy: 10, r: 1.8 },
-    { kind: 'circleFill', cx: 15, cy: 10, r: 1.8 },
-    { kind: 'circleFill', cx: 12, cy: 15.5, r: 1.8 },
-  ),
-
-  // 链式核心：两个相扣圆环
-  'item-chain-core': parts(ITEM_BOX,
-    { kind: 'circleStroke', cx: 8.5, cy: 12, r: 5, width: STROKE + 0.2 },
-    { kind: 'circleStroke', cx: 15.5, cy: 12, r: 5, width: STROKE + 0.2 },
-  ),
-
-  // 混编协议：两个错位圆角舱块
-  'item-mixed-protocol': parts(ITEM_BOX,
-    { kind: 'line', points: roundedRectPoints(9, 10, 10, 10, 2.5), width: STROKE },
-    { kind: 'line', points: roundedRectPoints(15, 14, 10, 10, 2.5), width: STROKE },
-  ),
-
-  // 引力虹吸：平滑收拢的螺旋
-  'item-gravity-siphon': parts(ITEM_BOX,
-    { kind: 'line', points: spiralPoints(12, 12, 8.5, 2.5, 1.25, -Math.PI / 2), width: STROKE },
-  ),
+/**
+ * 道具图标改为直接用图标包（lucide-static，ISC）的 24×24 描边路径。
+ * 统一 stroke-width = 2、圆头端点，和原有 stat 图标同一套线语言。
+ */
+const ITEMS: Record<string, ShapeDef> = {}
+for (const [itemId, iconName] of Object.entries(ITEM_ICON)) {
+  const paths = LUCIDE_ICONS[iconName]
+  if (!paths || paths.length === 0) continue
+  ITEMS[`item-${itemId}`] = {
+    box: 24,
+    parts: paths.map((d) => ({ kind: 'raw' as const, d, width: STROKE })),
+  }
 }
+
+// ---------------------------------------------------------------- 属性 chip
 
 // ---------------------------------------------------------------- 属性 chip
 
@@ -357,6 +305,10 @@ function partBounds(part: ShapePart): RawBounds {
   if (part.kind === 'circleFill') {
     return { minX: part.cx - part.r, minY: part.cy - part.r, maxX: part.cx + part.r, maxY: part.cy + part.r }
   }
+  if (part.kind === 'raw') {
+    // 图标包已按 24×24 设计，固定占满画布，归一化时保持原坐标
+    return { minX: 0, minY: 0, maxX: 24, maxY: 24 }
+  }
   const pad = part.width / 2
   return {
     minX: part.cx - part.r - pad,
@@ -411,6 +363,8 @@ export function shapeParts(id: string): ShapePart[] {
           r: part.r * scale,
           width: part.width * scale,
         }
+      case 'raw':
+        return part
     }
   })
 
@@ -447,6 +401,8 @@ export function shapeSvgParts(id: string): SvgShapePart[] {
         return { d: polylineD(part.points, false), filled: false, width: part.width }
       case 'circleStroke':
         return { d: circleD(part.cx, part.cy, part.r), filled: false, width: part.width }
+      case 'raw':
+        return { d: part.d, filled: false, width: part.width }
     }
   })
 }
@@ -471,6 +427,12 @@ export function drawShapeOnCanvas(
   ctx.lineJoin = 'round'
 
   for (const part of shapeParts(id)) {
+    if (part.kind === 'raw') {
+      const path = new Path2D(part.d)
+      ctx.lineWidth = part.width
+      ctx.stroke(path)
+      continue
+    }
     if (part.kind === 'circleFill' || part.kind === 'circleStroke') {
       const path = new Path2D()
       path.arc(part.cx, part.cy, part.r, 0, Math.PI * 2)

@@ -313,7 +313,7 @@ body {
 .wheel-plate {
   position: absolute;
   transform: translate(-50%, -50%);
-  border: 56px solid #23232c;
+  border: 44px solid #23232c;
   border-radius: 50%;
   background: transparent;
   pointer-events: none;
@@ -327,8 +327,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  width: 56px;
-  height: 56px;
+  width: 44px;
+  height: 44px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 50%;
   background: #2d2d38;
@@ -337,8 +337,8 @@ body {
 }
 
 .wheel-btn svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   fill: currentColor;
 }
 

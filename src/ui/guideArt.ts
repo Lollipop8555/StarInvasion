@@ -96,24 +96,24 @@ export const guideArtRecall = (): string =>
 export const guideArtType = (): string => {
   const cx = 160
   const cy = 60
-  const radius = 42
+  const radius = 50
   const options = UNIT_ORDER.map((typeId, index) => {
     const color = UNIT_CSS[typeId] ?? TEXT
     const angle = (Math.PI * 2 * index) / UNIT_ORDER.length - Math.PI / 2
     const x = cx + Math.cos(angle) * radius
     const y = cy + Math.sin(angle) * radius
     const ring = index === 2
-      ? `<circle cx="${x}" cy="${y}" r="14" fill="none" stroke="${color}" stroke-width="1.6" />`
+      ? `<circle cx="${x}" cy="${y}" r="11" fill="none" stroke="${color}" stroke-width="1.6" />`
       : ''
     return `
-      <circle cx="${x}" cy="${y}" r="11" fill="rgba(255,255,255,.06)" stroke="${color}" stroke-width="1.2" />
+      <circle cx="${x}" cy="${y}" r="8" fill="rgba(255,255,255,.06)" stroke="${color}" stroke-width="1.2" />
       ${ring}
-      <g transform="translate(${x} ${y}) rotate(${angle * 180 / Math.PI}) scale(0.55) translate(-12 -12)">
+      <g transform="translate(${x} ${y}) rotate(${angle * 180 / Math.PI}) scale(0.42) translate(-12 -12)">
         ${shapeMarkup(`ship-${typeId}`, color)}
       </g>`
   })
   return svg(`
-    <circle cx="${cx}" cy="${cy}" r="46" fill="none" stroke="${PLAYER}" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.7" />
+    <circle cx="${cx}" cy="${cy}" r="55" fill="none" stroke="${PLAYER}" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.7" />
     ${planet(cx, cy, 20, PLAYER)}
     ${options.join('')}
     <path d="M188 92 L188 108 L192 103 L198 112 L202 108 L196 100 L203 96 Z" fill="${TEXT}" opacity="0.9" />

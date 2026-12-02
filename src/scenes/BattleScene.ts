@@ -15,7 +15,7 @@ import { archiveRun } from '../game/records'
 import { t } from '../i18n'
 import { creditsFor } from '../sim/economy'
 import { Battle } from '../sim/battle'
-import { distance, segmentCircleHit } from '../sim/math'
+import { distance } from '../sim/math'
 import { garrisonCount, unitHp } from '../sim/planet'
 import { accumulate } from '../sim/resolve'
 import { ownedTypes } from '../run/roster'
@@ -25,7 +25,7 @@ import { clearRun, loadRun, newRun, saveRun } from '../store'
 import type { RunState } from '../store'
 import { COLORS } from '../view/palette'
 import { Effects } from '../view/effects'
-import { fitZoomFor } from '../view/framing'
+import { fitZoomFor, pickDragTarget, pickPlanetAt } from '../view/framing'
 import { drawStars, makeStars } from '../view/starfield'
 import type { Star } from '../view/starfield'
 import { LaneRenderer } from '../view/LaneRenderer'
@@ -206,11 +206,13 @@ export class BattleScene extends Phaser.Scene {
       this.cameras.main.setZoom(zoom * dpr)
       this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
       this.stars = makeStars(150, WORLD_WIDTH, WORLD_HEIGHT)
-      this.minimapBounds = null
+      // 经典地图也走同一套边距逻辑，靠近世界边缘的星球不会被裁
+      this.minimapBounds = { x: 0, y: 0, w: WORLD_WIDTH, h: WORLD_HEIGHT }
       // 经典地图同样允许缩到"整个世界刚好入镜"，小窗口下也不会被切掉边缘
       this.fieldBounds = { x: 0, y: 0, w: WORLD_WIDTH, h: WORLD_HEIGHT }
       this.minZoom = Math.min(MIN_ZOOM, this.fitZoom())
     }
+    this.refreshCameraBounds()
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
 
@@ -384,12 +386,34 @@ export class BattleScene extends Phaser.Scene {
     )
   }
 
+  /**
+   * 相机可移动范围必须至少覆盖当前视口。
+   *
+   * Phaser 会把相机 scroll 夹在 bounds 内：当战场包围盒比视口还小时，
+   * 缩到最小后相机被锁死，画面既拖不动也不会居中。
+   * 这里按当前 zoom 反推视口的世界尺寸，取包围盒与视口的较大者。
+   */
+  private refreshCameraBounds(): void {
+    const world = this.fieldBounds
+    if (!world) return
+    const camera = this.cameras.main
+    const viewW = this.scale.width / camera.zoom
+    const viewH = this.scale.height / camera.zoom
+    const pad = 520
+    const w = Math.max(world.w + pad * 2, viewW)
+    const h = Math.max(world.h + pad * 2, viewH)
+    const cx = world.x + world.w / 2
+    const cy = world.y + world.h / 2
+    camera.setBounds(cx - w / 2, cy - h / 2, w, h)
+  }
+
   /** 视口变化后重算缩放下限，避免改窗口/转屏之后又有星球出不了镜 */
   private applyZoomLimits(): void {
     this.minZoom = this.fieldBounds ? Math.min(MIN_ZOOM, this.fitZoom()) : MIN_ZOOM
     const camera = this.cameras.main
     const min = this.minZoom * renderScale()
     if (camera.zoom < min) camera.setZoom(min)
+    this.refreshCameraBounds()
   }
 
   /** 放弃战果：暂停并二次确认，确认后直接回首页，存档停在上一场结束时的营地 */
@@ -580,15 +604,7 @@ export class BattleScene extends Phaser.Scene {
     g.lineStyle(width, COLORS.player, 0.45)
     g.lineBetween(source.x, source.y, this.drag.x, this.drag.y)
 
-    const { target, sources } = this.raycastDrag(source, this.drag.x, this.drag.y)
-    if (sources.length > 1) {
-      for (const id of sources) {
-        const planet = this.battle.planets[id]
-        if (!planet) continue
-        g.lineStyle(1, COLORS.player, 0.55)
-        g.strokeCircle(planet.x, planet.y, planet.r + 4)
-      }
-    }
+    const { target } = this.raycastDrag(source, this.drag.x, this.drag.y)
     if (target) {
       g.lineStyle(1.5, COLORS.player, 0.9)
       g.strokeCircle(target.x, target.y, target.r + 8)
@@ -653,6 +669,7 @@ export class BattleScene extends Phaser.Scene {
             MAX_ZOOM * renderScale(),
           ),
         )
+        this.refreshCameraBounds()
       },
     )
   }
@@ -717,6 +734,7 @@ export class BattleScene extends Phaser.Scene {
             MAX_ZOOM * renderScale(),
           ),
         )
+        this.refreshCameraBounds()
       }
       this.pinchDistance = distance
       return
@@ -758,11 +776,9 @@ export class BattleScene extends Phaser.Scene {
       const source = this.battle.planets[this.drag.sourceId]
       if (source) {
         if (this.drag.moved) {
-          const { target, sources } = this.raycastDrag(source, this.drag.x, this.drag.y)
-          if (target) {
-            for (const from of sources) {
-              if (from !== target.id) this.battle.addLane(from, target.id, this.drag.batch)
-            }
+          const { target } = this.raycastDrag(source, this.drag.x, this.drag.y)
+          if (target && target.id !== source.id) {
+            this.battle.addLane(source.id, target.id, this.drag.batch)
             sfx.ui()
           }
         } else if (this.time.now - this.drag.holdStart < 220) {
@@ -838,47 +854,23 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private planetAt(x: number, y: number): Planet | null {
-    for (const planet of this.battle.planets) {
-      const radius = planet.r * HIT_SCALE
-      const dx = x - planet.x
-      const dy = y - planet.y
-      if (dx * dx + dy * dy <= radius * radius) return planet
-    }
-    return null
+    return pickPlanetAt(this.battle.planets, x, y, HIT_SCALE)
   }
 
   /**
-   * 沿拖拽线段结算：途经己方星 → 加入发兵源；遇到敌/中立星 → 成为终点并截断。
+   * 拖拽终点判定：起点固定为按下的那颗星，终点只由指针落点决定。
+   *
+   * 之前是"沿线段穿透"——途经的己方星也会被当成发兵源，
+   * 于是 A→C 的路径擦过 B 时会顺带建出 B→C，属于不该有的中间影响。
    */
   private raycastDrag(
     source: Planet,
     x: number,
     y: number,
   ): { target: Planet | null; sources: number[] } {
-    const hits: Array<{ planet: Planet; t: number }> = []
-    for (const planet of this.battle.planets) {
-      if (planet.id === source.id) continue
-      const t = segmentCircleHit(
-        source.x,
-        source.y,
-        x,
-        y,
-        planet.x,
-        planet.y,
-        planet.r * HIT_SCALE,
-      )
-      if (t >= 0) hits.push({ planet, t })
+    return {
+      target: pickDragTarget(source, this.battle.planets, x, y, HIT_SCALE),
+      sources: [source.id],
     }
-    hits.sort((a, b) => a.t - b.t)
-
-    const sources = [source.id]
-    for (const hit of hits) {
-      if (hit.planet.owner === OWNER.player) {
-        sources.push(hit.planet.id)
-        continue
-      }
-      return { target: hit.planet, sources }
-    }
-    return { target: this.planetAt(x, y), sources }
   }
 }

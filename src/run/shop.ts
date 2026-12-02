@@ -44,12 +44,20 @@ function rollCardTier(level: number, rng: Rng): number {
 }
 
 /** 生成 4 个货架商品：机型卡与道具混出 */
-export function rollStock(rng: Rng, level: number, _roster: Roster): ShopOffer[] {
+export function rollStock(rng: Rng, level: number, roster: Roster): ShopOffer[] {
   const offers: ShopOffer[] = []
+  // 专属道具只在玩家编队里有该机型时才可能出现，避免货架被用不上的东西稀释
+  const owned = new Set(roster.slots.map((slot) => slot.typeId))
   const pool = ITEMS.filter((item) => {
-    if (item.rarity === 'common') return true
-    if (item.rarity === 'rare') return level >= 2
-    return level >= 3
+    if (item.rarity === 'common') {
+      // 通用道具不挑机型
+    } else if (item.rarity === 'rare') {
+      if (level < 2) return false
+    } else if (level < 3) return false
+
+    const match = /^spec-([a-z]+)-\d+$/.exec(item.id)
+    if (match && !owned.has(match[1] as UnitTypeId)) return false
+    return true
   })
 
   for (let i = 0; i < 4; i++) {

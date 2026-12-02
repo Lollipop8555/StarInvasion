@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import type { Battle } from '../sim/battle'
+import { isCharging } from '../sim/swarm'
 import type { UnitTypeId } from '../sim/types'
 import { OWNER } from '../sim/types'
 import { ownerColor } from './palette'
@@ -12,6 +13,12 @@ const TEXTURE_BY_TYPE: Record<UnitTypeId, string> = {
   drone: TEX.drone,
   colony: TEX.colony,
   jammer: TEX.jammer,
+  lancer: TEX.lancer,
+  bastion: TEX.bastion,
+  wraith: TEX.wraith,
+  salvager: TEX.salvager,
+  warden: TEX.warden,
+  arc: TEX.arc,
 }
 
 /** 飞船：与 sim 飞船数组按下标一一对应，用可见性做对象池。 */
@@ -48,6 +55,9 @@ export class ShipRenderer {
 
       // 交战中略放大并提高不透明度，便于辨认
       sprite.setAlpha(ship.state === 'queued' ? 0.45 : ship.owner === OWNER.enemy ? 0.95 : 1)
+
+      // 聚能分裂中的母体体型胀大：提示"现在点掉它，整串分裂链都会断"
+      sprite.setScale(isCharging(ship) ? 1.25 : 1)
     }
   }
 }

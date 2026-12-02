@@ -10,7 +10,9 @@ export function armorMultiplier(armor: number): number {
 /** 目标优先级：value / hp，血量用定点值换算成"点" */
 export function targetScore(target: Ship): number {
   const hpPoints = Math.max(0.01, target.hp / 100)
-  return UNITS[target.typeId].value / hpPoints
+  const base = UNITS[target.typeId].value / hpPoints
+  // 还能分裂的蜂群母体优先：点掉它等于整串分裂链（2^代数）一起断掉
+  return target.splitLeft > 0 ? base + target.splitLeft * 2.5 : base
 }
 
 export function damageOf(atk: number, critChance: number, roll: number): number {

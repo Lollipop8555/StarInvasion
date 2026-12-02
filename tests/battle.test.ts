@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { SIEGE_TIME } from '../src/constants'
 import { LEVELS } from '../src/data/levels'
 import { Battle } from '../src/sim/battle'
 import { garrisonCount } from '../src/sim/planet'
@@ -68,10 +69,16 @@ describe('Battle 生命周期', () => {
 
     // 抽干进攻方驻军，让管线空转——但线仍然连着
     home.stacks.length = 0
-    for (let i = 0; i < 60 * 12; i++) battle.step(1 / 60)
+    // 守军是一次性对拼、单帧就可能被打空，所以看"这 12 秒里是否一直有守军出场"，
+    // 而不是押在某一个瞬间的占用数上。
+    let defenderFrames = 0
+    for (let i = 0; i < 60 * 12; i++) {
+      battle.step(1 / 60)
+      if (battle.zones[enemy.id]!.occupancy[OWNER.enemy] > 0) defenderFrames += 1
+    }
 
     expect(battle.zones[enemy.id]!.threatened).toBe(true)
-    expect(battle.zones[enemy.id]!.occupancy[OWNER.enemy]).toBeGreaterThan(0)
+    expect(defenderFrames).toBeGreaterThan(0)
   })
 
   it('线断之后不再标记为受威胁', () => {
@@ -133,7 +140,8 @@ describe('Battle 生命周期', () => {
     const lane = battle.addLane(home.id, enemy.id, 1)
     expect(lane).not.toBeNull()
 
-    for (let i = 0; i < 60 * 3; i++) battle.step(1 / 60)
+    // 围困 4 秒才算占领，给足时间
+    for (let i = 0; i < 60 * 14; i++) battle.step(1 / 60)
 
     expect(enemy.owner).toBe(OWNER.player)
     // 线在占领那一刻就该断开，而不是继续把进攻方的兵灌进新到手的星
@@ -144,21 +152,26 @@ describe('Battle 生命周期', () => {
   it('占领后按打进来的机型继续生产，不会写死成歼击机', () => {
     const battle = new Battle({ seed: 11, level: LEVELS[5]!, ai: false })
     const home = battle.planets[battle.homePlanetId]!
+    // 只让这支蜂群上场：母星继续按默认机型生产会往进攻部队里混进别的机型
+    home.baseProd = 0
     home.stacks = [{ typeId: 'drone', tier: 1, count: 40, topHp: 100 }]
     const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
     // 留一点守军，让蜂群先飞到战场上再破防，占领时场上才有"进攻机型"可继承
+    enemy.baseProd = 0
     enemy.stacks = [{ typeId: 'guard', tier: 1, count: 3, topHp: 100 }]
     enemy.lastAttacker = OWNER.player
 
     battle.addLane(home.id, enemy.id, 1)
-    for (let i = 0; i < 60 * 12; i++) battle.step(1 / 60)
+    for (let i = 0; i < 60 * 22; i++) battle.step(1 / 60)
 
     expect(enemy.owner).toBe(OWNER.player)
     // 用蜂群打下来的星就该继续产蜂群，而不是变成默认机型
     expect(enemy.activeType).toBe('drone')
 
     enemy.stacks = []
-    for (let i = 0; i < 60 * 6; i++) battle.step(1 / 60)
+    // 围困期间关着产能，占领后恢复，验证新主人按继承机型生产
+    enemy.baseProd = 1
+    for (let i = 0; i < 60 * 8; i++) battle.step(1 / 60)
     expect(enemy.stacks.length).toBeGreaterThan(0)
     expect(enemy.stacks.every((stack) => stack.typeId === 'drone')).toBe(true)
   })
@@ -316,10 +329,12 @@ describe('Battle 生命周期', () => {
   it('所有敌方星球归零后判定胜利', () => {
     const battle = makeBattle(3, 1)
     for (const planet of battle.planets) {
-      if (planet.owner === OWNER.enemy) {
-        planet.stacks.length = 0
-        planet.lastAttacker = OWNER.player
-      }
+      if (planet.owner !== OWNER.enemy) continue
+      planet.stacks.length = 0
+      // 模拟玩家舰队已经围困到点
+      battle.zones[planet.id]!.occupancy[OWNER.player] = 1
+      planet.siegeBy = OWNER.player
+      planet.siegeTimer = SIEGE_TIME
     }
     battle.step(1 / 60)
     expect(battle.status).toBe('won')
@@ -330,6 +345,8 @@ describe('Battle 生命周期', () => {
     const enemy = battle.planets.find((p) => p.owner === OWNER.enemy)!
     const zone = battle.zones[enemy.id]!
     enemy.stacks.length = 0
+    // 关掉产能，否则守军会被持续补充，围困永远清不空
+    enemy.baseProd = 0
     enemy.lastAttacker = OWNER.player
 
     const defender = battle.ships[0]!
@@ -348,7 +365,9 @@ describe('Battle 生命周期', () => {
     defender.alive = false
     zone.ships.length = 0
     zone.occupancy[OWNER.enemy] = 0
-    battle.step(1 / 60)
+    // 守军清空后，玩家舰队围困满 4 秒才易主
+    zone.occupancy[OWNER.player] = 1
+    for (let i = 0; i < 60 * (SIEGE_TIME + 1); i++) battle.step(1 / 60)
     expect(enemy.owner).toBe(OWNER.player)
   })
 })
@@ -513,7 +532,7 @@ describe('管线规则', () => {
 
     let sawCounter = false
     let maxBatch = 0
-    for (let i = 0; i < 60 * 40 && battle.status === 'running'; i++) {
+    for (let i = 0; i < 60 * 60 && battle.status === 'running'; i++) {
       battle.step(1 / 60)
       if (lane && lane.ownerBA === OWNER.player) {
         sawCounter = true

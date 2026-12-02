@@ -477,6 +477,11 @@ const STAT_LABEL: Record<StatKey, { zh: string; en: string }> = {
   armor: { zh: '护甲', en: 'Armor' },
   shield: { zh: '护盾', en: 'Shield' },
   splitGen: { zh: '分裂代数', en: 'Splits' },
+  pierce: { zh: '穿甲', en: 'Pierce' },
+  splash: { zh: '溅射', en: 'Splash' },
+  slow: { zh: '减速', en: 'Slow' },
+  disable: { zh: '瘫痪', en: 'Disable' },
+  capture: { zh: '占领', en: 'Capture' },
 }
 
 export function statLabel(stat: StatKey): string {

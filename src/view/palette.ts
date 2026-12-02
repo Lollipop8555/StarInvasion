@@ -40,6 +40,12 @@ export const UNIT_COLORS: Record<string, number> = {
   drone: 0xf7e7a3,
   colony: 0xb7e8c0,
   jammer: 0xf3c0e4,
+  lancer: 0x9fc7f5,
+  bastion: 0xd6a8a0,
+  wraith: 0xc7b4e8,
+  salvager: 0xa8dca8,
+  warden: 0xe8d28f,
+  arc: 0xf0a8c8,
 }
 
 export const UNIT_CSS: Record<string, string> = {
@@ -49,4 +55,10 @@ export const UNIT_CSS: Record<string, string> = {
   drone: '#F7E7A3',
   colony: '#B7E8C0',
   jammer: '#F3C0E4',
+  lancer: '#9FC7F5',
+  bastion: '#D6A8A0',
+  wraith: '#C7B4E8',
+  salvager: '#A8DCA8',
+  warden: '#E8D28F',
+  arc: '#F0A8C8',
 }

@@ -33,5 +33,8 @@ export const CHARGE_TIERS: ReadonlyArray<{ at: number; batch: number }> = [
   { at: 1.0, batch: 5 },
 ]
 
+/** 占领需要的围困时间（秒）：敌方在场且守军清空后持续这么久才易主 */
+export const SIEGE_TIME = 4
+
 /** 自动防御出兵速率（艘/秒） */
 export const AUTO_DEFENSE_RATE = 7

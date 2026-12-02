@@ -17,6 +17,11 @@ const STAT_KEYS: readonly StatKey[] = [
   'armor',
   'shield',
   'splitGen',
+  'pierce',
+  'splash',
+  'slow',
+  'disable',
+  'capture',
 ]
 
 export interface LoadoutMods {
@@ -83,6 +88,13 @@ export function resolveStats(
   const armorBonus = applySoftCap(contribute('armor'), 'armor')
   const shieldBonus = applySoftCap(contribute('shield'), 'shield')
   const splitBonus = applySoftCap(contribute('splitGen'), 'splitGen')
+  // 以下五项是"能力型"属性：只有 profile 里写了响应系数的机型才吃收益，
+  // 这就是"同一件道具装在不同机型上收益天差地别"的来源。
+  const pierceBonus = applySoftCap(contribute('pierce'), 'pierce')
+  const splashBonus = applySoftCap(contribute('splash'), 'splash')
+  const slowBonus = applySoftCap(contribute('slow'), 'slow')
+  const disableBonus = applySoftCap(contribute('disable'), 'disable')
+  const captureBonus = applySoftCap(contribute('capture'), 'capture')
 
   return {
     hp: def.hp * (1 + growth.hp * steps) * (1 + hpBonus),
@@ -97,5 +109,10 @@ export function resolveStats(
     shield: Math.round(shieldBonus),
     prod: def.prodMul * (1 + prodBonus),
     splitGen: Math.round(splitBonus),
+    pierce: Math.min(0.9, pierceBonus),
+    splash: Math.min(0.9, splashBonus),
+    slow: Math.min(0.85, slowBonus),
+    disable: disableBonus,
+    capture: Math.round(captureBonus),
   }
 }

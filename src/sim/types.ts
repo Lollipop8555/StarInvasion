@@ -11,7 +11,9 @@ export const OWNER = {
   neutral: 2,
 } as const
 
-export type UnitTypeId = 'scout' | 'guard' | 'striker' | 'drone' | 'colony' | 'jammer'
+export type UnitTypeId =
+  | 'scout' | 'guard' | 'striker' | 'drone' | 'colony' | 'jammer'
+  | 'lancer' | 'bastion' | 'wraith' | 'salvager' | 'warden' | 'arc'
 
 export type BehaviorId = 'assault' | 'screen' | 'flank' | 'swarm' | 'support' | 'disrupt'
 
@@ -47,6 +49,10 @@ export interface Planet {
   swarmReturnBuffer: number
   /** 最后一个对它造成伤害的阵营，用于驻军清零时判定归属 */
   lastAttacker: Owner
+  /** 正在围困本星的阵营；null 表示场上没有敌对舰船 */
+  siegeBy: Owner | null
+  /** 围困计时：敌方在场且守军/守舰都不在场时累加，敌方撤离即清零 */
+  siegeTimer: number
   /** 殖民船是否参与过对本星的进攻（占领时额外 +5） */
   colonyMark: Owner | null
 }
@@ -100,6 +106,20 @@ export interface Ship {
   speed: number
   attackRange: number
   acquireRadius: number
+  /** 穿甲：无视目标护甲的比例 0~1 */
+  pierce: number
+  /** 溅射：命中时对周围敌舰造成的伤害比例 0~1 */
+  splash: number
+  /** 减速：命中后让目标移速下降的比例 0~1 */
+  slow: number
+  /** 瘫痪：命中后冻结敌方产能的秒数 */
+  disable: number
+  /** 占领：接管星球时额外驻军 */
+  capture: number
+  /** 减速效果到期时间（秒）；time 小于它就按 slowFactor 降速 */
+  slowUntil: number
+  /** 减速系数（0~1），与 slow 配合使用 */
+  slowFactor: number
   zoneId: number
   laneId: number
   state: ShipState
@@ -115,6 +135,17 @@ export interface Ship {
   targetShip: number
   /** 剩余分裂代数 */
   splitLeft: number
+  /**
+   * 分裂准备进度（0 ~ SPLIT_CHARGE）
+   *
+   * 母体（还能继续分裂的蜂群单位）必须先攒够这段时间才能裂变。
+   * 准备期间它移动迟缓、命中体积变大——就是一坨会走路的活靶子。
+   * 射程够远的机型可以在这段窗口里把它点掉：母体一死，整串分裂链（2^代数）
+   * 都断掉，这就是"狙击压制机海"的入口。
+   */
+  splitCharge: number
+  /** 是否已进入分裂准备状态（没遇到敌人时进度保持 0） */
+  splitArmed: boolean
 }
 
 

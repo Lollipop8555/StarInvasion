@@ -2,7 +2,7 @@ import { PLANET_KIND_LIST } from '../data/planetKinds'
 import type { PlanetKind } from '../data/planetKinds'
 import { NON_GOLD_RESOURCES } from '../data/resources'
 import type { ResourceId } from '../data/resources'
-import { UNIT_ORDER } from '../data/units'
+import { GALAXY_UNIT_ORDER } from '../data/units'
 import type { LevelConfig } from '../data/levels'
 import { unitHp } from '../sim/planet'
 import { aiStrengthOf, aiTierOf } from '../sim/ai'
@@ -222,7 +222,7 @@ function buildGalaxy(seed: number): Galaxy {
     kind: kinds[rng.int(0, kinds.length)] as PlanetKind,
     resource: null,
     gold: false,
-    activeType: rng.pick(UNIT_ORDER) as UnitTypeId,
+    activeType: rng.pick(GALAXY_UNIT_ORDER) as UnitTypeId,
     fought: 0,
     stacks: [],
   }))
@@ -1252,6 +1252,8 @@ export function buildBattle(
       frozenUntil: 0,
       swarmReturnBuffer: 0,
       lastAttacker: source.owner,
+      siegeBy: null,
+      siegeTimer: 0,
       colonyMark: null,
     }
   })

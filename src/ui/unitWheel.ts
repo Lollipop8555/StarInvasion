@@ -4,7 +4,7 @@ import type { UnitTypeId } from '../sim/types'
 import { UNIT_CSS } from '../view/palette'
 import { unitGlyph } from './glyph'
 
-const RADIUS = 78
+const RADIUS = 100
 
 interface WheelEntry {
   node: HTMLButtonElement
@@ -88,7 +88,7 @@ export class UnitWheel {
     this.root.style.setProperty('--wy', `${clientY}px`)
 
     // 环带外径贴着按钮外沿，中心留空
-    const outer = RADIUS + 28
+    const outer = RADIUS + 22
     const plateSize = outer * 2
     const cx = Math.max(outer + 8, Math.min(window.innerWidth - outer - 8, clientX))
     const cy = Math.max(outer + 8, Math.min(window.innerHeight - outer - 8, clientY))

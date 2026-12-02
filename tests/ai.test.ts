@@ -6,6 +6,7 @@ import { Battle } from '../src/sim/battle'
 import type { Lane } from '../src/sim/lane'
 import { garrisonCount } from '../src/sim/planet'
 import { OWNER } from '../src/sim/types'
+import type { Planet } from '../src/sim/types'
 
 function withTier(tier: number): LevelConfig {
   return { ...LEVELS[2]!, tier }
@@ -135,5 +136,102 @@ describe('敌方 AI', () => {
       bySource.set(lane.a, (bySource.get(lane.a) ?? 0) + 1)
     }
     for (const count of bySource.values()) expect(count).toBe(1)
+  })
+})
+
+function makePlanet(overrides: Partial<Planet> & Pick<Planet, 'id' | 'x' | 'y'>): Planet {
+  return {
+    r: 30,
+    owner: OWNER.neutral,
+    home: false,
+    kind: 'rocky',
+    resource: null,
+    gold: false,
+    stacks: [],
+    activeType: 'striker',
+    prodAcc: 0,
+    baseProd: 1,
+    frozenUntil: 0,
+    swarmReturnBuffer: 0,
+    lastAttacker: OWNER.neutral,
+    siegeBy: null,
+    siegeTimer: 0,
+    colonyMark: null,
+    ...overrides,
+  }
+}
+
+describe('AI 选靶的额外策略', () => {
+  const source = makePlanet({ id: 99, x: 0, y: 0, owner: OWNER.enemy })
+
+  it('同等条件下优先占中立星', () => {
+    const neutral = makePlanet({ id: 1, x: 300, y: 0, owner: OWNER.neutral })
+    const player = makePlanet({ id: 2, x: 300, y: 0, owner: OWNER.player })
+    expect(pickTarget(source, [player, neutral], { available: 20 })?.id).toBe(neutral.id)
+  })
+
+  it('兵力不足时不去送死，转而打更空的星', () => {
+    const nearStrong = makePlanet({
+      id: 1,
+      x: 200,
+      y: 0,
+      owner: OWNER.player,
+      stacks: [{ typeId: 'guard', tier: 1, count: 5, topHp: 100 }],
+    })
+    const farWeak = makePlanet({
+      id: 2,
+      x: 600,
+      y: 0,
+      owner: OWNER.player,
+      stacks: [{ typeId: 'guard', tier: 1, count: 1, topHp: 100 }],
+    })
+
+    expect(pickTarget(source, [nearStrong, farWeak], { available: 3 })?.id).toBe(farWeak.id)
+    expect(pickTarget(source, [nearStrong, farWeak], { available: 40 })?.id).toBe(nearStrong.id)
+  })
+})
+
+describe('AI 增援', () => {
+  it('自家星快被打空时，从后方调兵而不是继续进攻', () => {
+    const battle = new Battle({ seed: 3, level: LEVELS[4]!, ai: true })
+    const [a, b, c] = battle.planets
+    for (const planet of battle.planets) {
+      planet.stacks.length = 0
+      planet.baseProd = 0
+      planet.owner = OWNER.neutral
+    }
+    a!.owner = OWNER.enemy
+    a!.lastAttacker = OWNER.enemy
+    a!.stacks = [{ typeId: 'striker', tier: 1, count: 30, topHp: 100 }]
+    b!.owner = OWNER.enemy
+    b!.lastAttacker = OWNER.enemy
+    // 7 架：低于 T1 的保留量 8，但又不至于被 1 架玩家兵立刻打穿
+    b!.stacks = [{ typeId: 'striker', tier: 1, count: 7, topHp: 100 }]
+    c!.owner = OWNER.player
+    c!.lastAttacker = OWNER.player
+    c!.stacks = [{ typeId: 'striker', tier: 1, count: 1, topHp: 100 }]
+
+    // 玩家从 c 进攻 b，b 成为"被盯上的弱势星"
+    battle.addLane(c!.id, b!.id, 1)
+
+    // 增援把守军补回保留量后会自动拆线，所以看"是否出现过"，而不是结束时还在
+    let sawReinforce = false
+    for (let i = 0; i < 60 * 12; i++) {
+      battle.step(1 / 60)
+      if (
+        battle.lanes.some(
+          (lane) =>
+            lane.alive &&
+            lane.autoAB &&
+            lane.ownerAB === OWNER.enemy &&
+            lane.a === a!.id &&
+            lane.b === b!.id,
+        )
+      ) {
+        sawReinforce = true
+        break
+      }
+    }
+    expect(sawReinforce, '应当出现过 a → b 的增援线').toBe(true)
   })
 })

@@ -4,7 +4,7 @@ import { PLANET_KIND_LIST } from '../data/planetKinds'
 import type { PlanetKind } from '../data/planetKinds'
 import { NON_GOLD_RESOURCES } from '../data/resources'
 import type { ResourceId } from '../data/resources'
-import { UNIT_ORDER } from '../data/units'
+import { GALAXY_UNIT_ORDER } from '../data/units'
 import { FP, clamp } from './math'
 import { Rng } from './rng'
 import type { Planet, UnitStack, UnitTypeId } from './types'
@@ -172,7 +172,7 @@ export function generateStarMap(seed: number, cfg: LevelConfig): Planet[] {
           : rng.int(6, 15)
     const activeType = isPlayerHome
       ? 'striker'
-      : (UNIT_ORDER[rng.int(0, UNIT_ORDER.length)] as UnitTypeId)
+      : (GALAXY_UNIT_ORDER[rng.int(0, GALAXY_UNIT_ORDER.length)] as UnitTypeId)
 
     return {
       id: index,
@@ -191,6 +191,8 @@ export function generateStarMap(seed: number, cfg: LevelConfig): Planet[] {
       frozenUntil: 0,
       swarmReturnBuffer: 0,
       lastAttacker: owner,
+      siegeBy: null,
+      siegeTimer: 0,
       colonyMark: null,
     } satisfies Planet
   })
