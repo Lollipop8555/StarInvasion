@@ -3,6 +3,7 @@ import {
   applyBattleResult,
   buildBattle,
   ensureBothSides,
+  galaxyLayout,
   galaxyName,
   galaxyStats,
   generateGalaxy,
@@ -72,9 +73,10 @@ describe('星系生成', () => {
       expect(galaxy.planets.length).toBeLessThanOrEqual(68)
 
       const stats = galaxyStats(galaxy)
-      expect(stats.player).toBeGreaterThanOrEqual(4)
-      expect(stats.enemy).toBeGreaterThanOrEqual(4)
-      expect(Math.abs(stats.player - stats.enemy)).toBeLessThanOrEqual(1)
+      // 红方是盘踞星系的大帝国：领地明显大于蓝方，战役才打得长
+      expect(stats.player).toBeGreaterThanOrEqual(10)
+      expect(stats.enemy).toBeGreaterThanOrEqual(22)
+      expect(stats.enemy).toBeGreaterThan(stats.player * 1.3)
       expect(stats.total).toBe(galaxy.planets.length)
       expect(galaxy.planets.some((planet) => planet.gold)).toBe(true)
 
@@ -152,6 +154,20 @@ describe('星系生成', () => {
         expect(quad.blue).toBeGreaterThan(0)
         expect(quad.red).toBeGreaterThan(0)
       }
+    }
+  })
+
+  it('相位图开局布局：前线够宽、红方有纵深，不会一推就穿', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const galaxy = generateGalaxy(seed * 9173)
+      const layout = galaxyLayout(galaxy)
+      // 接壤航道分散在多个象限：多线开战，而不是单隘口一条线推到底
+      expect(layout.frontierLinks).toBeGreaterThanOrEqual(4)
+      expect(layout.frontierQuadrants).toBeGreaterThanOrEqual(3)
+      // 离蓝方 >= 2 跳的红星是战役纵深，避免几场就把敌人打光
+      expect(layout.enemyRear).toBeGreaterThanOrEqual(6)
+      expect(layout.enemyDepth).toBeGreaterThanOrEqual(3)
+      expect(layout.playerRear).toBeGreaterThanOrEqual(2)
     }
   })
 

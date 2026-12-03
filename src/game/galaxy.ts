@@ -6,6 +6,7 @@ import type { ResourceId } from '../data/resources'
 import { GALAXY_UNIT_ORDER } from '../data/units'
 import type { LevelConfig } from '../data/levels'
 import { unitHp } from '../sim/planet'
+import { buildPhaseGraph } from '../sim/phase'
 import { aiStrengthOf, aiTierOf } from '../sim/ai'
 import { Rng } from '../sim/rng'
 import type { Owner, Planet, UnitStack, UnitTypeId } from '../sim/types'
@@ -14,7 +15,7 @@ import { OWNER } from '../sim/types'
 export const GALAXY_WIDTH = 4800
 export const GALAXY_HEIGHT = 3200
 /** 星图生成版本：旧存档载入时据此重做星图 */
-export const GALAXY_VERSION = 4
+export const GALAXY_VERSION = 5
 
 /** 行星最小间距：必须大于两个战场圆半径之和 */
 const MIN_DIST = 280
@@ -24,9 +25,25 @@ const BATTLE_SOFT_MAX = 10
 /** 常规配对时每方取几颗（4V4 = 8 颗） */
 const BATTLE_SIDE_MAX = 4
 
+/**
+ * 开局领地比例：红方是“盘踞星系的大帝国”，蓝方是远道而来的入侵者。
+ * 红方星多意味着每次胜利最多只能吃掉 4 颗，战役天然要打满 8~12 场，
+ * 而不是赢三局就把对手打光、提前结算。
+ */
+const PLAYER_SHARE_MIN = 0.19
+const PLAYER_SHARE_MAX = 0.22
+const ENEMY_SHARE_MIN = 0.44
+const ENEMY_SHARE_MAX = 0.5
+
 /** 开局验收：每方至少多少颗星、至少分布在几个象限 */
-const GENERATION_MIN_SIDE = 10
+const GENERATION_MIN_PLAYER = 10
+const GENERATION_MIN_ENEMY = 22
 const GENERATION_MIN_QUADRANTS = 3
+/** 相位图上的开局质量门槛：接壤前线要宽、敌方要有纵深 */
+const GENERATION_MIN_FRONTIER_LINKS = 4
+const GENERATION_MIN_FRONTIER_QUADRANTS = 3
+const GENERATION_MIN_ENEMY_REAR = 6
+const GENERATION_MIN_PLAYER_REAR = 2
 const GENERATION_ATTEMPTS = 6
 
 export interface GalaxyPlanet {
@@ -165,28 +182,143 @@ function makeStack(typeId: UnitTypeId, count: number): UnitStack[] {
 export function generateGalaxy(seed: number): Galaxy {
   const base = seed >>> 0
   const name = galaxyName(base)
-  let candidate: Galaxy | null = null
+  let fallback: Galaxy | null = null
+  let fallbackScore = -Infinity
   for (let attempt = 0; attempt < GENERATION_ATTEMPTS; attempt += 1) {
     const variant = attempt === 0 ? base : (base ^ Math.imul(attempt + 1, 0x9e3779b1)) >>> 0
     const galaxy = buildGalaxy(variant)
     // 名字只认玩家的那一局种子，重试不改名
     galaxy.name = name
     galaxy.seed = base
-    candidate = galaxy
     if (isCampaignReady(galaxy)) return galaxy
+    // 全部尝试都没达标时返回“相位图上最健康”的一张，而不是最后一张
+    const score = layoutScore(galaxyLayout(galaxy))
+    if (score > fallbackScore) {
+      fallback = galaxy
+      fallbackScore = score
+    }
   }
-  return candidate as Galaxy
+  return fallback as Galaxy
+}
+
+/**
+ * 相位图上的开局布局指标。
+ *
+ * 星系级别也跑一遍相位图（和战斗中同一套 MST + 近邻），用来衡量：
+ * - frontierLinks：蓝红直接接壤的航道数，太少说明双方只隔一个隘口，容易被一战打穿；
+ * - frontierQuadrants：接壤前线横跨几个象限，保证多线开战而不是“在一个角落单挑”；
+ * - enemyRear / playerRear：离对方领地 >= 2 跳的“后方星”，是战役纵深的来源；
+ * - enemyDepth / playerDepth：对方打到本方最深处要几跳。
+ */
+export interface GalaxyLayout {
+  frontierLinks: number
+  frontierQuadrants: number
+  enemyRear: number
+  playerRear: number
+  enemyDepth: number
+  playerDepth: number
+}
+
+export function galaxyLayout(galaxy: Galaxy): GalaxyLayout {
+  const planets = galaxy.planets
+  const graph = buildPhaseGraph(planets)
+  const count = planets.length
+
+  const distanceFrom = (owner: Owner): number[] => {
+    const hops = new Array<number>(count).fill(Number.POSITIVE_INFINITY)
+    const queue: number[] = []
+    for (let i = 0; i < count; i += 1) {
+      if (planets[i]!.owner !== owner) continue
+      hops[i] = 0
+      queue.push(i)
+    }
+    for (let head = 0; head < queue.length; head += 1) {
+      const index = queue[head] as number
+      const next = (hops[index] as number) + 1
+      for (const other of graph.adjacency[index] as number[]) {
+        if ((hops[other] as number) <= next) continue
+        hops[other] = next
+        queue.push(other)
+      }
+    }
+    return hops
+  }
+
+  const blueHops = distanceFrom(OWNER.player)
+  const redHops = distanceFrom(OWNER.enemy)
+  const byId = new Map<number, GalaxyPlanet>()
+  for (const planet of planets) byId.set(planet.id, planet)
+
+  let frontierLinks = 0
+  const frontierQuadrants = new Set<number>()
+  for (const link of graph.links) {
+    const a = byId.get(link.a)
+    const b = byId.get(link.b)
+    if (!a || !b) continue
+    const opposed =
+      (a.owner === OWNER.player && b.owner === OWNER.enemy) ||
+      (a.owner === OWNER.enemy && b.owner === OWNER.player)
+    if (!opposed) continue
+    frontierLinks += 1
+    const q =
+      ((a.x + b.x) / 2 >= GALAXY_WIDTH / 2 ? 1 : 0) +
+      ((a.y + b.y) / 2 >= GALAXY_HEIGHT / 2 ? 2 : 0)
+    frontierQuadrants.add(q)
+  }
+
+  let enemyRear = 0
+  let enemyDepth = 0
+  let playerRear = 0
+  let playerDepth = 0
+  for (let i = 0; i < count; i += 1) {
+    const owner = planets[i]!.owner
+    if (owner === OWNER.enemy) {
+      const hops = blueHops[i] as number
+      if (hops >= 2) enemyRear += 1
+      if (hops < Number.POSITIVE_INFINITY) enemyDepth = Math.max(enemyDepth, hops)
+    } else if (owner === OWNER.player) {
+      const hops = redHops[i] as number
+      if (hops >= 2) playerRear += 1
+      if (hops < Number.POSITIVE_INFINITY) playerDepth = Math.max(playerDepth, hops)
+    }
+  }
+
+  return {
+    frontierLinks,
+    frontierQuadrants: frontierQuadrants.size,
+    enemyRear,
+    playerRear,
+    enemyDepth,
+    playerDepth,
+  }
+}
+
+function layoutScore(layout: GalaxyLayout): number {
+  return (
+    layout.frontierQuadrants * 8 +
+    Math.min(layout.frontierLinks, 12) * 2 +
+    Math.min(layout.enemyRear, 18) +
+    Math.min(layout.playerRear, 8)
+  )
 }
 
 /**
  * 开局就验收地图：双方规模与分布够不够、首个战场是不是两边都有人。
  * 一方只剩一小坨或者全挤在一角，就会出现"前几场把对面全打完、后面没对手"的局。
+ * 红方还要有足够的相位纵深（enemyRear），否则三场就能从边境推到腹地。
  */
 function isCampaignReady(galaxy: Galaxy): boolean {
   const stats = galaxyStats(galaxy)
-  if (stats.player < GENERATION_MIN_SIDE || stats.enemy < GENERATION_MIN_SIDE) return false
+  if (stats.player < GENERATION_MIN_PLAYER) return false
+  if (stats.enemy < GENERATION_MIN_ENEMY) return false
   if (sideQuadrants(galaxy, OWNER.player) < GENERATION_MIN_QUADRANTS) return false
   if (sideQuadrants(galaxy, OWNER.enemy) < GENERATION_MIN_QUADRANTS) return false
+
+  const layout = galaxyLayout(galaxy)
+  if (layout.frontierLinks < GENERATION_MIN_FRONTIER_LINKS) return false
+  if (layout.frontierQuadrants < GENERATION_MIN_FRONTIER_QUADRANTS) return false
+  if (layout.enemyRear < GENERATION_MIN_ENEMY_REAR) return false
+  if (layout.playerRear < GENERATION_MIN_PLAYER_REAR) return false
 
   // 预先分区一次：第一场必须双方都有人，而不是一整片中立星
   const field = selectBattlefield(galaxy, 0)
@@ -229,7 +361,18 @@ function buildGalaxy(seed: number): Galaxy {
   }))
 
   const sectors = buildSectors(planets, rng)
-  assignSectorOwners(planets, sectors, Math.max(4, Math.round(count * 0.25)), rng)
+  const playerTarget = Math.max(
+    GENERATION_MIN_PLAYER,
+    Math.round(count * rng.range(PLAYER_SHARE_MIN, PLAYER_SHARE_MAX)),
+  )
+  const enemyTarget = Math.max(
+    GENERATION_MIN_ENEMY,
+    Math.min(
+      Math.round(count * rng.range(ENEMY_SHARE_MIN, ENEMY_SHARE_MAX)),
+      count - playerTarget - 4,
+    ),
+  )
+  assignSectorOwners(planets, sectors, playerTarget, enemyTarget, rng)
 
   // 资源按阵营轮转分配：金矿与资源星在蓝/红之间大致均分，余量给中立
   const buckets = new Map<Owner, number[]>()
@@ -314,9 +457,14 @@ function sectorCentroid(planets: GalaxyPlanet[], ids: number[]): { x: number; y:
 function assignSectorOwners(
   planets: GalaxyPlanet[],
   sectors: Sector[],
-  sideCount: number,
+  playerTarget: number,
+  enemyTarget: number,
   rng: Rng,
 ): void {
+  const total = planets.length
+  const playerShare = playerTarget / Math.max(1, total)
+  const enemyShare = enemyTarget / Math.max(1, total)
+
   const quadrants = new Map<number, Sector[]>()
   for (const sector of sectors) {
     const c = sectorCentroid(planets, sector.planets)
@@ -340,14 +488,16 @@ function assignSectorOwners(
     })
 
     const ids = list.flatMap((sector) => sector.planets)
-    const target = Math.max(1, Math.round(ids.length * 0.25))
-    balanceOwnerIn(planets, ids, OWNER.player, target, rng)
-    balanceOwnerIn(planets, ids, OWNER.enemy, target, rng)
+    // 每个象限按全局比例发星，红方天然比蓝方多占一截
+    const playerHere = Math.max(1, Math.round(ids.length * playerShare))
+    const enemyHere = Math.max(1, Math.round(ids.length * enemyShare))
+    balanceOwnerIn(planets, ids, OWNER.player, playerHere, rng)
+    balanceOwnerIn(planets, ids, OWNER.enemy, enemyHere, rng)
   }
 
   // 各象限四舍五入后总和可能差一两颗，再全局校正一次
-  balanceOwner(planets, OWNER.player, sideCount, rng)
-  balanceOwner(planets, OWNER.enemy, sideCount, rng)
+  balanceOwner(planets, OWNER.player, playerTarget, rng)
+  balanceOwner(planets, OWNER.enemy, enemyTarget, rng)
 }
 
 function balanceOwnerIn(
