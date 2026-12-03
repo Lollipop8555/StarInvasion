@@ -1,14 +1,18 @@
 import { AUTO_DEFENSE_RATE, LANE_INTERVAL, MAX_SHIPS, SIEGE_TIME, WORLD_HEIGHT, WORLD_WIDTH, ZONE_RADIUS } from '../constants'
 import type { LevelConfig } from '../data/levels'
 import { RESOURCES } from '../data/resources'
-import { UNITS, resolveUnitStats } from '../data/units'
-import { AI_PROFILES, aiTierOf, pickTarget } from './ai'
+import { UNITS, massStats, resolveUnitStats } from '../data/units'
+import { AI_PROFILES, aiTierOf } from './ai'
 import type { AiProfile } from './ai'
+import { scoreAiAction } from './aiPlan'
+import type { AiAction, AiActionInput, AiActionKind } from './aiPlan'
 import { armorMultiplier, damageOf, targetScore } from './combat'
-import { createLane, laneWidth } from './lane'
+import { createLane, interceptionBand, laneWidth } from './lane'
 import { FP, clamp, distance, distToSegment } from './math'
 import { addUnit, damagePlanet, garrisonCount, takeUnits } from './planet'
 import { Rng } from './rng'
+import { buildPhaseGraph } from './phase'
+import { angleDiff, approach, rotateTowards, withinArc } from './inertia'
 import type { LoadoutMods } from './resolve'
 import { emptyMods, resolveStats } from './resolve'
 import { generateStarMap } from './starmap'
@@ -25,7 +29,7 @@ import {
 } from './swarm'
 import { computeWaypoint } from './tactics'
 import type { Lane } from './lane'
-import type { GameEvent, Owner, Planet, Ship, UnitTypeId, Zone } from './types'
+import type { GameEvent, Owner, PhaseGraph, Planet, Ship, UnitTypeId, Zone } from './types'
 import { OWNER } from './types'
 import { createZones, zoneIndexAt } from './zone'
 
@@ -72,6 +76,16 @@ const SEPARATION_SQ = SEPARATION * SEPARATION
 /** 射程达到这个值的机型会与目标保持距离（远程单位的"安全射击带"） */
 const KITE_MIN_RANGE = 40
 
+/** 蜂群子体的机动参数：分裂时直接复用，避免每次重新解析道具 */
+const DRONE_DERIVED = massStats(UNITS.drone.mass)
+const DRONE_TURN = DRONE_DERIVED.turnRate * (Math.PI / 180)
+const DRONE_ACCEL = DRONE_DERIVED.accel
+const DRONE_ARC = UNITS.drone.firingArc * (Math.PI / 180)
+/** 子体比母体略快，但仍在 v2 速度带内 */
+const DRONE_CHILD_SPEED = Math.round(UNITS.drone.speed * 1.35)
+const DRONE_CHILD_RANGE = UNITS.drone.range
+const DRONE_CHILD_ACQUIRE = UNITS.drone.acquire
+
 
 /** 交战通道：两条不同走廊之间的舰船互不索敌；走廊与战场之间保持原有交火 */
 function sameChannel(a: Ship, b: Ship): boolean {
@@ -86,6 +100,9 @@ export class Battle {
   readonly lanes: Lane[] = []
   readonly homePlanetId: number
   readonly cap: number
+  /** 相位线图：合法航道与邻接关系 */
+  readonly phaseGraph: PhaseGraph
+  private readonly planetIndexById: Map<number, number>
 
   time = 0
   status: 'running' | 'won' | 'lost' = 'running'
@@ -107,7 +124,6 @@ export class Battle {
   private readonly gridWidth: number
   private readonly gridHeight: number
   private recallCooldown = 0
-  private readonly aiStrength: number
   private readonly aiEnabled: boolean
   private readonly battlefieldMode: boolean
   private readonly travelList: Ship[] = []
@@ -115,7 +131,7 @@ export class Battle {
   /** 走廊内分裂的节流计时 */
   private fieldSplitTimer = 0
   /** 行军中的排队减速系数：后方船只遇到前方拥堵时降到 45% 速度 */
-  private readonly transitFactor = new Float32Array(MAX_SHIPS)
+  private readonly transitFactor: number[] = []
 
   constructor(opts: BattleOptions) {
     this.rng = new Rng(opts.seed)
@@ -126,13 +142,14 @@ export class Battle {
           stacks: planet.stacks.map((stack) => ({ ...stack })),
         }))
       : generateStarMap(opts.seed, opts.level)
+    this.phaseGraph = buildPhaseGraph(this.planets)
+    this.planetIndexById = new Map(this.planets.map((planet, index) => [planet.id, index]))
     this.zones = createZones(this.planets)
     const maxX = this.planets.reduce((max, planet) => Math.max(max, planet.x), 0)
     const maxY = this.planets.reduce((max, planet) => Math.max(max, planet.y), 0)
     this.gridWidth = Math.max(WORLD_WIDTH, maxX + 300)
     this.gridHeight = Math.max(WORLD_HEIGHT, maxY + 300)
     this.cap = opts.level.cap
-    this.aiStrength = opts.level.ai
     this.aiTier = opts.level.tier ?? aiTierOf(Math.max(0, opts.level.level - 1), 0)
     this.aiEnabled = opts.ai !== false
     this.ships = Array.from({ length: MAX_SHIPS }, () => makeEmptyShip())
@@ -180,9 +197,35 @@ export class Battle {
     return out
   }
 
-  /** 建立玩家管线，同向去重：只提升 batch */
+  /** 低层建线接口（不做相位线校验）；玩家下单请用 orderLane */
   addLane(from: number, to: number, batch: number): Lane | null {
     return this.addLaneFor(OWNER.player, from, to, batch)
+  }
+
+  /** 两颗星是否被相位线直接连接 */
+  areAdjacent(from: number, to: number): boolean {
+    const a = this.planetIndexById.get(from)
+    const b = this.planetIndexById.get(to)
+    if (a === undefined || b === undefined) return false
+    return (this.phaseGraph.adjacency[a] as number[]).includes(b)
+  }
+
+  /** 玩家下单：只能沿相位线相邻星球建线 */
+  orderLane(from: number, to: number, batch: number): Lane | null {
+    if (!this.areAdjacent(from, to)) return null
+    return this.addLaneFor(OWNER.player, from, to, batch)
+  }
+
+  /** 与某颗星直接相连的星球 */
+  neighborsOf(id: number): Planet[] {
+    const index = this.planetIndexById.get(id)
+    if (index === undefined) return []
+    const out: Planet[] = []
+    for (const neighbor of this.phaseGraph.adjacency[index] ?? []) {
+      const planet = this.planets[neighbor]
+      if (planet) out.push(planet)
+    }
+    return out
   }
 
   private addLaneFor(owner: Owner, from: number, to: number, batch: number): Lane | null {
@@ -285,14 +328,7 @@ export class Battle {
     let recalled = 0
     for (const ship of this.ships) {
       if (!ship.alive || ship.laneId !== lane.id || ship.owner !== OWNER.player) continue
-      this.leaveZone(ship)
-      ship.state = 'return'
-      ship.laneId = -1
-      ship.targetPlanet = ship.originPlanet
-      ship.targetShip = -1
-      ship.departed = true
-      ship.vx = 0
-      ship.vy = 0
+      this.beginReturn(ship)
       recalled += 1
     }
 
@@ -354,6 +390,11 @@ export class Battle {
     this.enemyMods = mods
   }
 
+  /** 某颗星当前的有效驻军上限：己方吃上限道具，敌方不吃 */
+  garrisonCapOf(planet: Planet): number {
+    return planet.garrisonCap + (planet.owner === OWNER.player ? this.mods.garrisonCap : 0)
+  }
+
   /** 玩家某机型的当前阶数；敌方恒为 1 阶 */
   private tierFor(owner: Owner, typeId: UnitTypeId): number {
     if (owner !== OWNER.player) return 1
@@ -367,7 +408,8 @@ export class Battle {
     this.aiTimer -= dt
     if (this.recallCooldown > 0) this.recallCooldown -= dt
     if (this.aiTimer > 0) return
-    this.aiTimer = Math.max(0.6, 1.8 / Math.max(0.5, this.aiStrength))
+    // 每 1 秒只做一个决策：增援 / 反打 / 一条进攻线
+    this.aiTimer = 1
 
     const tier = this.aiTier
     const profile = AI_PROFILES[tier] as AiProfile
@@ -378,95 +420,105 @@ export class Battle {
     // 增援线只在该星还虚弱时保留，恢复或源头被抽干就撤掉
     this.pruneReinforceLanes(profile)
 
-    let budget = profile.maxLanes - this.enemyLaneCount()
-    if (budget <= 0) return
-
-    // 先增援：自家星快被打空时，从后方调兵比继续进攻优先
-    const reinforce = this.pickReinforce(profile)
-    if (reinforce) {
-      const lane = this.addLaneFor(OWNER.enemy, reinforce.from.id, reinforce.to.id, profile.batch)
-      if (lane) {
-        if (lane.a === reinforce.from.id) lane.autoAB = true
-        else lane.autoBA = true
-        budget -= 1
+    const actions = this.collectAiActions(profile)
+    let best: { action: AiAction; score: number; batch: number } | null = null
+    for (const action of actions) {
+      const scored = scoreAiAction(action.input)
+      if (!best || scored.score > best.score) {
+        best = { action, score: scored.score, batch: scored.batch }
       }
     }
+    if (!best || best.score <= 0) return
 
-    // T2+ 守家：自家受攻时反打进攻源头
-    if (tier >= 2 && budget > 0) {
-      const defense = this.pickDefenseOrder(profile)
-      if (defense) {
-        this.addLaneFor(OWNER.enemy, defense.from, defense.to, profile.batch)
-        budget -= 1
-      }
-    }
-
-    const options = tier === 0
-      ? {}
-      : {
-          preferResource: true,
-          focusAnchor: tier >= 3,
-          expedition: tier >= 3 ? this.expeditionSources() : undefined,
-        }
-
-    for (const planet of this.planets) {
-      if (budget <= 0) break
-      if (planet.owner !== OWNER.enemy) continue
-      if (garrisonCount(planet) < profile.reserve + profile.batch) continue
-      if (this.hasLaneFrom(planet.id, OWNER.enemy)) continue
-
-      const target = pickTarget(planet, this.planets, {
-        ...options,
-        available: Math.max(0, garrisonCount(planet) - profile.reserve),
-      })
-      if (!target) continue
-      this.addLaneFor(OWNER.enemy, planet.id, target.id, profile.batch)
-      budget -= 1
+    const from = this.planets[best.action.from]
+    if (!from) return
+    const available = Math.max(0, garrisonCount(from) - profile.reserve)
+    if (available < 1) return
+    const batch = Math.max(1, Math.min(best.batch, available))
+    const lane = this.addLaneFor(OWNER.enemy, from.id, best.action.to, batch)
+    if (lane && best.action.kind === 'reinforce') {
+      if (lane.a === from.id) lane.autoAB = true
+      else lane.autoBA = true
     }
   }
 
-  /**
-   * 增援：找一颗"守军已经见底、又正被对手盯着"的自家星，
-   * 从最近的有富余的自家星开一条内部输送线。
-   *
-   * 之前 AI 只会反打进攻源头，从不给自己星球补兵，
-   * 所以自家星一旦被压到 reserve 以下就只能等死。
-   */
-  private pickReinforce(profile: AiProfile): { from: Planet; to: Planet } | null {
-    let needy: Planet | null = null
-    let lowest = Infinity
-    for (const planet of this.planets) {
-      if (planet.owner !== OWNER.enemy) continue
-      const garrison = garrisonCount(planet)
-      if (garrison >= profile.reserve) continue
-      const zone = this.zones[planet.id]
-      const threatened =
-        (zone && (zone.occupancy[OWNER.player] ?? 0) > 0) ||
-        this.hasIncomingAttack(planet.id, OWNER.enemy)
-      if (!threatened) continue
-      if (garrison < lowest) {
-        lowest = garrison
-        needy = planet
-      }
-    }
-    if (!needy) return null
-    // 已经有自家线在往这颗星送了，不重复建
-    if (this.hasLaneTo(needy.id, OWNER.enemy)) return null
+  /** 收集当前所有可执行的 AI 候选行动，交给评分竞价 */
+  private collectAiActions(profile: AiProfile): AiAction[] {
+    const actions: AiAction[] = []
+    for (const from of this.planets) {
+      if (from.owner !== OWNER.enemy) continue
+      const sourceGarrison = garrisonCount(from)
+      if (sourceGarrison < profile.reserve + 2) continue
+      const sourceHasOutgoing = this.hasLaneFrom(from.id, OWNER.enemy)
 
-    let best: Planet | null = null
-    let bestDist = Infinity
-    for (const planet of this.planets) {
-      if (planet.owner !== OWNER.enemy || planet.id === needy.id) continue
-      // 源头要留够自保的兵，别把另一颗星也抽空
-      if (garrisonCount(planet) < profile.reserve + profile.batch * 2) continue
-      if (this.hasLaneFrom(planet.id, OWNER.enemy)) continue
-      const dist = distance(planet.x, planet.y, needy.x, needy.y)
-      if (dist < bestDist) {
-        bestDist = dist
-        best = planet
+      for (const to of this.neighborsOf(from.id)) {
+        // 同一对星球只有一条线，已有同向线就不再作为新行动
+        if (this.enemyLaneBetween(from.id, to.id)) continue
+        let kind: AiActionKind
+        let threatened = false
+        if (to.owner === OWNER.enemy) {
+          threatened = this.isThreatened(to)
+          if (!threatened) continue
+          // 守军已经比较充裕时不再抢增援预算，把行动让给进攻/占领
+          if (garrisonCount(to) >= profile.reserve + profile.batch * 3) continue
+          kind = 'reinforce'
+        } else if (to.owner === OWNER.player) {
+          kind = 'attack'
+        } else {
+          kind = 'capture'
+        }
+
+        const targetGarrison = garrisonCount(to)
+        const zone = this.zones[to.id]
+        const ownAdjacency = this.neighborsOf(to.id).filter(
+          (planet) => planet.owner === OWNER.enemy,
+        ).length
+        const value = to.home
+          ? 0.6
+          : to.gold
+            ? 0.5
+            : to.resource
+              ? 0.25
+              : to.owner === OWNER.player
+                ? 0.25
+                : 0
+        const input: AiActionInput = {
+          kind,
+          distance: distance(from.x, from.y, to.x, to.y),
+          sourceGarrison,
+          targetGarrison,
+          reserve: profile.reserve,
+          ownAdjacency,
+          targetThreatened: threatened,
+          targetHasIncoming: this.hasIncomingAttack(to.id, OWNER.enemy),
+          sourceHasOutgoing,
+          duplicate: false,
+          value,
+          attackPressure: zone ? (zone.occupancy[OWNER.player] ?? 0) : 0,
+        }
+        actions.push({ from: from.id, to: to.id, kind, input })
       }
     }
-    return best ? { from: best, to: needy } : null
+    return actions
+  }
+
+  /** 自家星是否正被玩家攻击 */
+  private isThreatened(planet: Planet): boolean {
+    const zone = this.zones[planet.id]
+    return (
+      (zone && (zone.occupancy[OWNER.player] ?? 0) > 0) ||
+      this.hasIncomingAttack(planet.id, OWNER.enemy)
+    )
+  }
+
+  /** 是否已有敌方从 from 指向 to 的同向线 */
+  private enemyLaneBetween(from: number, to: number): boolean {
+    return this.lanes.some(
+      (lane) =>
+        lane.alive &&
+        ((lane.a === from && lane.b === to && lane.ownerAB === OWNER.enemy) ||
+          (lane.a === to && lane.b === from && lane.ownerBA === OWNER.enemy)),
+    )
   }
 
   /** 增援线只在目标仍虚弱、且源头还有余力时保留 */
@@ -485,73 +537,6 @@ export class Battle {
       const sourceDry = garrisonCount(from) < profile.batch * 2
       if (targetSafe || sourceDry) this.stopAutoFlow(lane, dirBA)
     }
-  }
-
-  /** 是否有 owner 的线指向 planetId */
-  private hasLaneTo(planetId: number, owner: Owner): boolean {
-    for (const lane of this.lanes) {
-      if (!lane.alive) continue
-      if (lane.b === planetId && lane.ownerAB === owner) return true
-      if (lane.a === planetId && lane.ownerBA === owner) return true
-    }
-    return false
-  }
-
-  private enemyLaneCount(): number {
-    let count = 0
-    for (const lane of this.lanes) {
-      if (!lane.alive) continue
-      if (lane.ownerAB === OWNER.enemy || lane.ownerBA === OWNER.enemy) count += 1
-    }
-    return count
-  }
-
-  /** 找出受攻的自家星，并从有富余的星派兵反打进攻源头 */
-  private pickDefenseOrder(profile: AiProfile): { from: number; to: number } | null {
-    for (const planet of this.planets) {
-      if (planet.owner !== OWNER.enemy) continue
-      if (!this.hasIncomingAttack(planet.id, OWNER.enemy)) continue
-      const attacker = this.attackingSourceOf(planet.id, OWNER.enemy)
-      if (attacker < 0) continue
-
-      let bestFrom = -1
-      let bestGarrison = 0
-      for (const source of this.planets) {
-        if (source.owner !== OWNER.enemy || source.id === planet.id) continue
-        if (this.hasLaneFrom(source.id, OWNER.enemy)) continue
-        const garrison = garrisonCount(source)
-        if (garrison < profile.reserve + profile.batch) continue
-        if (garrison > bestGarrison) {
-          bestGarrison = garrison
-          bestFrom = source.id
-        }
-      }
-      if (bestFrom >= 0) return { from: bestFrom, to: attacker }
-    }
-    return null
-  }
-
-  private attackingSourceOf(planetId: number, owner: Owner): number {
-    for (const lane of this.lanes) {
-      if (!lane.alive) continue
-      const a = this.planets[lane.a]
-      const b = this.planets[lane.b]
-      if (!a || !b) continue
-      if (b.id === planetId && lane.ownerAB !== null && lane.ownerAB !== owner) return lane.a
-      if (a.id === planetId && lane.ownerBA !== null && lane.ownerBA !== owner) return lane.b
-    }
-    return -1
-  }
-
-  /** 玩家正在远征的星：这些星守备空虚，T3 会去抓 */
-  private expeditionSources(): Set<number> {
-    const set = new Set<number>()
-    for (const lane of this.lanes) {
-      if (!lane.alive) continue
-      if (lane.ownerAB === OWNER.player) set.add(lane.a)
-      if (lane.ownerBA === OWNER.player) set.add(lane.b)
-    }
-    return set
   }
 
   /** T3：自家星受攻且驻军不足时，把在途兵力召回 */
@@ -582,14 +567,7 @@ export class Battle {
     let recalled = 0
     for (const ship of this.ships) {
       if (!ship.alive || ship.laneId !== lane.id || ship.owner !== owner) continue
-      this.leaveZone(ship)
-      ship.laneId = -1
-      ship.state = 'return'
-      ship.targetPlanet = ship.originPlanet
-      ship.targetShip = -1
-      ship.departed = true
-      ship.vx = 0
-      ship.vy = 0
+      this.beginReturn(ship)
       recalled += 1
     }
     if (recalled > 0) this.destroyLane(lane)
@@ -652,8 +630,12 @@ export class Battle {
         planet.swarmReturnBuffer = 0
       }
 
-      // 只要还有敌对管线指向这颗星，守军就必须留在场上布防
-      zone.threatened = planet ? this.hasIncomingAttack(zone.planetId, planet.owner) : false
+      // 只要还有敌对管线或圈内敌军，守军就必须留在场上布防
+      const foeOwner: Owner = planet?.owner === OWNER.player ? OWNER.enemy : OWNER.player
+      zone.threatened = planet
+        ? this.hasIncomingAttack(zone.planetId, planet.owner) ||
+          (zone.occupancy[foeOwner] ?? 0) > 0
+        : false
     }
   }
 
@@ -705,11 +687,18 @@ export class Battle {
       const def = UNITS[planet.activeType]
       // 资源星属于谁，谁就吃到产能加成；易主后立即失效
       const bonus = prodBonus[planet.owner] ?? 0
+      const cap = this.garrisonCapOf(planet)
+      let count = garrisonCount(planet)
+      if (count >= cap) {
+        planet.prodAcc = 0
+        continue
+      }
       planet.prodAcc += planet.baseProd * def.prodMul * (1 + bonus) * dt
       const tier = this.tierFor(planet.owner, planet.activeType)
-      while (planet.prodAcc >= 1) {
+      while (planet.prodAcc >= 1 && count < cap) {
         planet.prodAcc -= 1
         addUnit(planet, planet.activeType, tier)
+        count += 1
       }
     }
   }
@@ -764,6 +753,8 @@ export class Battle {
           -1,
         )
         if (!ship) break
+        // 防御出港朝向威胁方向，而不是朝向母星内圈
+        ship.heading = angle
         ship.state = 'fight'
         ship.departed = true
         ship.zoneId = zone.planetId
@@ -970,9 +961,7 @@ export class Battle {
     lane.alive = false
     lane.inFlight = 0
     for (const ship of this.ships) {
-      if (ship.alive && ship.laneId === lane.id) {
-        ship.laneId = -1
-      }
+      if (ship.alive && ship.laneId === lane.id) this.beginReturn(ship)
     }
     this.events.push({ kind: 'laneRemoved', laneId: lane.id })
   }
@@ -1057,9 +1046,9 @@ export class Battle {
         if (faster > slower * 1.05 && dist < 26) {
           const target = Math.max(0.25, (slower * 0.92) / (faster || 1))
           if (aheadIsB) {
-            this.transitFactor[a.id] = Math.min(this.transitFactor[a.id] as number, target)
+            this.transitFactor[a.id] = Math.min(this.transitFactor[a.id] ?? 1, target)
           } else {
-            this.transitFactor[b.id] = Math.min(this.transitFactor[b.id] as number, target)
+            this.transitFactor[b.id] = Math.min(this.transitFactor[b.id] ?? 1, target)
           }
         }
       }
@@ -1078,8 +1067,8 @@ export class Battle {
     if (foe && foe.alive) {
       const foeDist = Math.hypot(foe.x - ship.x, foe.y - ship.y)
       if (foeDist <= ship.attackRange + chargeHitR(foe)) {
-        ship.vx = 0
-        ship.vy = 0
+        this.turnToward(ship, foe.x, foe.y, dt)
+        this.brake(ship, dt)
         return
       }
     }
@@ -1089,14 +1078,26 @@ export class Battle {
     const dist = Math.hypot(dx, dy)
 
     if (dist > 3) {
-      const speed = chargeSpeed(ship) * (this.transitFactor[ship.id] ?? 1)
-      ship.vx = (dx / dist) * speed
-      ship.vy = (dy / dist) * speed
-      ship.x += ship.vx * dt
-      ship.y += ship.vy * dt
+      this.steerTo(
+        ship,
+        ship.waypointX,
+        ship.waypointY,
+        dt,
+        this.transitFactor[ship.id] ?? 1,
+      )
     } else {
-      ship.vx = 0
-      ship.vy = 0
+      this.brake(ship, dt)
+    }
+
+    // 友方目标：飞到星球表面才落地，不在战场边缘直接消失
+    const targetPlanet = this.planets[ship.targetPlanet]
+    if (
+      targetPlanet &&
+      targetPlanet.owner === ship.owner &&
+      distance(ship.x, ship.y, targetPlanet.x, targetPlanet.y) <= targetPlanet.r + 6
+    ) {
+      this.landShip(targetPlanet, ship)
+      return
     }
 
     const zoneIndex = zoneIndexAt(this.zones, ship.x, ship.y)
@@ -1116,24 +1117,81 @@ export class Battle {
   }
 
   private moveReturn(ship: Ship, dt: number): void {
-    const planet = this.planets[ship.originPlanet]
+    let planet = this.planets[ship.targetPlanet]
+    if (!planet || planet.owner !== ship.owner) {
+      const nearest = this.nearestFriendlyPlanet(ship)
+      if (!nearest) {
+        this.despawn(ship)
+        return
+      }
+      ship.targetPlanet = nearest.id
+      planet = nearest
+    }
+
+    const dist = distance(ship.x, ship.y, planet.x, planet.y)
+    if (dist <= planet.r + 6) {
+      this.landShip(planet, ship)
+      return
+    }
+
+    // 返航途中视野内有敌舰：停下转身还击；敌人离开 1.2× 感知后继续回家
+    const enemy = ship.targetShip >= 0 ? this.ships[ship.targetShip] : null
+    if (enemy && enemy.alive) {
+      const enemyDist = distance(ship.x, ship.y, enemy.x, enemy.y)
+      if (enemyDist <= ship.acquireRadius * 1.2) {
+        this.turnToward(ship, enemy.x, enemy.y, dt)
+        this.brake(ship, dt)
+        return
+      }
+    }
+
+    this.steerTo(ship, planet.x, planet.y, dt)
+  }
+
+  /** 最近同阵营星球；没有则返回 null */
+  private nearestFriendlyPlanet(ship: Ship): Planet | null {
+    let best: Planet | null = null
+    let bestDist = Number.POSITIVE_INFINITY
+    for (const planet of this.planets) {
+      if (planet.owner !== ship.owner) continue
+      const dist = distance(ship.x, ship.y, planet.x, planet.y)
+      if (dist < bestDist) {
+        bestDist = dist
+        best = planet
+      }
+    }
+    return best
+  }
+
+  /** 在途船进入返航：飞向最近友方星，不凭空消失 */
+  private beginReturn(ship: Ship): void {
+    const planet = this.nearestFriendlyPlanet(ship)
     if (!planet) {
       this.despawn(ship)
       return
     }
-    const dx = planet.x - ship.x
-    const dy = planet.y - ship.y
-    const dist = Math.hypot(dx, dy) || 1
+    this.leaveZone(ship)
+    ship.state = 'return'
+    ship.laneId = -1
+    ship.targetPlanet = planet.id
+    ship.targetShip = -1
+    ship.departed = true
+    ship.vx = 0
+    ship.vy = 0
+  }
 
-    if (dist <= planet.r + 6) {
+  /** 落地：普通舰变回同型驻军；蜂群子体按巢等级聚合 */
+  private landShip(planet: Planet, ship: Ship): void {
+    if (planet.owner !== ship.owner) {
+      this.beginReturn(ship)
+      return
+    }
+    if (ship.gen > 0) {
       this.aggregate(planet, ship)
       return
     }
-
-    ship.vx = (dx / dist) * ship.speed
-    ship.vy = (dy / dist) * ship.speed
-    ship.x += ship.vx * dt
-    ship.y += ship.vy * dt
+    addUnit(planet, ship.typeId, ship.tier)
+    this.despawn(ship)
   }
 
   /** 子体回巢：按当前蜂巢等级聚合，不足一个母体的余数在清场后舍弃 */
@@ -1161,8 +1219,7 @@ export class Battle {
     if (!zone || !planet) return
 
     if (planet.owner === ship.owner) {
-      addUnit(planet, ship.typeId, ship.tier)
-      this.despawn(ship)
+      // 友方星不在战场边缘收编：继续飞到星球表面再落地
       return
     }
 
@@ -1244,8 +1301,8 @@ export class Battle {
         } else if (gap < reach - 4 && chargeSpeed(ship) > chargeSpeed(enemy) * 1.05) {
           this.steerAway(ship, enemy, dt)
         } else {
-          ship.vx = 0
-          ship.vy = 0
+          this.turnToward(ship, enemy.x, enemy.y, dt)
+          this.brake(ship, dt)
         }
         return
       }
@@ -1260,14 +1317,13 @@ export class Battle {
       if (fromPlanet > planet.r + 24) {
         this.steerTo(ship, planet.x, planet.y, dt)
       } else {
-        ship.vx = 0
-        ship.vy = 0
+        this.brake(ship, dt)
       }
       return
     }
 
     const dist = distance(ship.x, ship.y, planet.x, planet.y)
-    if (dist <= planet.r + ship.attackRange) {
+    if (dist <= planet.r + ship.attackRange && this.inFiringArc(ship, planet.x, planet.y)) {
       if (ship.atkTimer <= 0) {
         ship.atkTimer = ship.atkCd
         this.pending.push({
@@ -1286,9 +1342,10 @@ export class Battle {
           planet.frozenUntil = Math.min(this.time + 6, Math.max(planet.frozenUntil, this.time + 2))
         }
       }
-    } else {
-      this.steerTo(ship, planet.x, planet.y, dt)
     }
+
+    // 俯冲：持续压向星球；飞过头后靠惯性与转向再转回来做下一次攻击 run
+    this.steerTo(ship, planet.x, planet.y, dt)
   }
 
   /** 从本星出发、对端仍属于敌方的管线（用于防御成功后的反攻） */
@@ -1326,14 +1383,53 @@ export class Battle {
     lane.inFlight += 1
   }
 
-  private steerTo(ship: Ship, tx: number, ty: number, dt: number): void {
+  /** 把朝向转向目标点；只转，不位移 */
+  private turnToward(ship: Ship, tx: number, ty: number, dt: number): void {
     const dx = tx - ship.x
     const dy = ty - ship.y
-    const dist = Math.hypot(dx, dy) || 1
-    // 分裂前摇中的母体移速极低：这是"没裂变前就是活靶子"的第二重代价
-    const speed = chargeSpeed(ship)
-    ship.vx = (dx / dist) * speed
-    ship.vy = (dy / dist) * speed
+    if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return
+    const desired = Math.atan2(dy, dx)
+    ship.heading = rotateTowards(ship.heading, desired, Math.max(0.1, ship.turnRate) * dt)
+  }
+
+  /** 减速到停，保留朝向；用于站桩输出与排队 */
+  private brake(ship: Ship, dt: number): void {
+    const maxDelta = Math.max(1, ship.accel) * dt
+    const speed = Math.hypot(ship.vx, ship.vy)
+    if (speed <= maxDelta) {
+      ship.vx = 0
+      ship.vy = 0
+    } else {
+      const scale = (speed - maxDelta) / speed
+      ship.vx *= scale
+      ship.vy *= scale
+    }
+    ship.x += ship.vx * dt
+    ship.y += ship.vy * dt
+  }
+
+  /**
+   * 朝目标加速：先按转向速率转头，再沿机头方向推进。
+   * 目标在背后时推力为 0，飞船只会在惯性里减速、转身，然后重新加速。
+   */
+  private steerTo(ship: Ship, tx: number, ty: number, dt: number, speedScale = 1): void {
+    const dx = tx - ship.x
+    const dy = ty - ship.y
+    if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) {
+      this.brake(ship, dt)
+      return
+    }
+    const desired = Math.atan2(dy, dx)
+    ship.heading = rotateTowards(ship.heading, desired, Math.max(0.1, ship.turnRate) * dt)
+
+    const diff = Math.abs(angleDiff(desired, ship.heading))
+    const thrust = Math.max(0, Math.cos(diff))
+    const speed = chargeSpeed(ship) * speedScale * thrust
+    const desiredVx = Math.cos(ship.heading) * speed
+    const desiredVy = Math.sin(ship.heading) * speed
+    const maxDelta = Math.max(1, ship.accel) * dt
+    ship.vx = approach(ship.vx, desiredVx, maxDelta)
+    ship.vy = approach(ship.vy, desiredVy, maxDelta)
     ship.x += ship.vx * dt
     ship.y += ship.vy * dt
   }
@@ -1342,12 +1438,28 @@ export class Battle {
   private steerAway(ship: Ship, target: Ship, dt: number): void {
     const dx = ship.x - target.x
     const dy = ship.y - target.y
-    const dist = Math.hypot(dx, dy) || 1
-    const speed = chargeSpeed(ship)
-    ship.vx = (dx / dist) * speed
-    ship.vy = (dy / dist) * speed
+    const desired = Math.atan2(dy, dx)
+    ship.heading = rotateTowards(ship.heading, desired, Math.max(0.1, ship.turnRate) * dt)
+
+    const diff = Math.abs(angleDiff(desired, ship.heading))
+    const thrust = Math.max(0, Math.cos(diff))
+    const speed = chargeSpeed(ship) * thrust
+    const desiredVx = Math.cos(ship.heading) * speed
+    const desiredVy = Math.sin(ship.heading) * speed
+    const maxDelta = Math.max(1, ship.accel) * dt
+    ship.vx = approach(ship.vx, desiredVx, maxDelta)
+    ship.vy = approach(ship.vy, desiredVy, maxDelta)
     ship.x += ship.vx * dt
     ship.y += ship.vy * dt
+  }
+
+  /** 目标方向是否在射界内 */
+  private inFiringArc(ship: Ship, x: number, y: number): boolean {
+    if (ship.firingArc >= Math.PI) return true
+    const dx = x - ship.x
+    const dy = y - ship.y
+    if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return true
+    return withinArc(ship.heading, Math.atan2(dy, dx), ship.firingArc)
   }
 
   // ---------------------------------------------------------------- 蜂群分裂
@@ -1474,9 +1586,9 @@ export class Battle {
     ship.shield = 0
     ship.crit = 0
     ship.hitR = 3
-    ship.speed = 165
-    ship.attackRange = 18
-    ship.acquireRadius = 110
+    ship.speed = DRONE_CHILD_SPEED
+    ship.attackRange = DRONE_CHILD_RANGE
+    ship.acquireRadius = DRONE_CHILD_ACQUIRE
     ship.pierce = 0
     ship.splash = 0
     ship.slow = 0
@@ -1486,6 +1598,11 @@ export class Battle {
     ship.slowFactor = 1
     ship.zoneId = zone.planetId
     ship.laneId = -1
+    const homePlanet = this.planets[zone.planetId]
+    ship.heading = homePlanet ? Math.atan2(homePlanet.y - y, homePlanet.x - x) : 0
+    ship.turnRate = DRONE_TURN
+    ship.accel = DRONE_ACCEL
+    ship.firingArc = DRONE_ARC
     ship.state = 'fight'
     ship.targetPlanet = origin
     ship.originPlanet = origin
@@ -1598,9 +1715,9 @@ export class Battle {
     ship.shield = 0
     ship.crit = 0
     ship.hitR = 3
-    ship.speed = 165
-    ship.attackRange = 18
-    ship.acquireRadius = 110
+    ship.speed = DRONE_CHILD_SPEED
+    ship.attackRange = DRONE_CHILD_RANGE
+    ship.acquireRadius = DRONE_CHILD_ACQUIRE
     ship.pierce = 0
     ship.splash = 0
     ship.slow = 0
@@ -1620,6 +1737,10 @@ export class Battle {
     ship.splitArmed = false
 
     const destination = this.planets[target]
+    ship.heading = destination ? Math.atan2(destination.y - y, destination.x - x) : 0
+    ship.turnRate = DRONE_TURN
+    ship.accel = DRONE_ACCEL
+    ship.firingArc = DRONE_ARC
     ship.waypointX = destination ? destination.x : x
     ship.waypointY = destination ? destination.y : y
     return ship
@@ -1658,6 +1779,31 @@ export class Battle {
    * 全局索敌：每艘舰都有"可视范围"，范围内出现敌舰就锁定它。
    * 交战不再受战场/走廊边界限制——这是为了应对管线反攻与蜂群在走廊里失效。
    */
+  /** 飞船当前所在的航道；不在航道/航道已拆时为 null */
+  private laneOf(ship: Ship): Lane | null {
+    if (ship.laneId < 0) return null
+    return this.lanes.find((lane) => lane.id === ship.laneId && lane.alive) ?? null
+  }
+
+  /** 飞船是否落在某条航道的拦截带内 */
+  private nearLaneBand(ship: Ship, lane: Lane): boolean {
+    if (!lane.alive) return false
+    const a = this.planets[lane.a]
+    const b = this.planets[lane.b]
+    if (!a || !b) return false
+    return distToSegment(ship.x, ship.y, a.x, a.y, b.x, b.y) <= interceptionBand(lane.len)
+  }
+
+  /** 同航道可交战；不同航道但靠近对方航道时，允许在途拦截 */
+  private canEngage(a: Ship, b: Ship): boolean {
+    if (sameChannel(a, b)) return true
+    const laneA = this.laneOf(a)
+    if (laneA && this.nearLaneBand(b, laneA)) return true
+    const laneB = this.laneOf(b)
+    if (laneB && this.nearLaneBand(a, laneB)) return true
+    return false
+  }
+
   private updateTargets(dt: number): void {
     const CELL = 96
     const cols = Math.ceil(this.gridWidth / CELL)
@@ -1706,12 +1852,14 @@ export class Battle {
 
           for (const other of bucket) {
             if (!other.alive || other.owner === ship.owner) continue
-            // 不同航道互不交战：只有同一条走廊或同一个战场的舰船才能互相锁定
-            if (!sameChannel(ship, other)) continue
+            // 同航道/同战场可交战；不同航道靠近时可被拦截
+            if (!this.canEngage(ship, other)) continue
             const dx = other.x - ship.x
             const dy = other.y - ship.y
             const d2 = dx * dx + dy * dy
-            if (d2 > acquireSq) continue
+            // 同一个战场圈内不限制感知半径：守军要能看到星球另一侧的敌人
+            const sameZone = ship.zoneId >= 0 && ship.zoneId === other.zoneId
+            if (!sameZone && d2 > acquireSq) continue
 
             const score = targetScore(other)
             if (score > bestScore || (score === bestScore && d2 < bestDist)) {
@@ -1738,7 +1886,10 @@ export class Battle {
         const target = this.ships[nearId]
         if (target && target.alive) {
           const dist = Math.sqrt(nearDist)
-          if (dist <= ship.attackRange + chargeHitR(target)) {
+          if (
+            dist <= ship.attackRange + chargeHitR(target) &&
+            this.inFiringArc(ship, target.x, target.y)
+          ) {
             ship.atkTimer = ship.atkCd
             this.pending.push({
               kind: 'ship',
@@ -2123,6 +2274,10 @@ export class Battle {
     ship.splitArmed = false
 
     const destination = this.planets[targetPlanet]
+    ship.heading = destination ? Math.atan2(destination.y - y, destination.x - x) : 0
+    ship.turnRate = stats.turnRate * (Math.PI / 180)
+    ship.accel = stats.accel
+    ship.firingArc = stats.firingArc * (Math.PI / 180)
     ship.waypointX = destination ? destination.x : x
     ship.waypointY = destination ? destination.y : y
     return ship
@@ -2137,7 +2292,12 @@ export class Battle {
         return index
       }
     }
-    return -1
+    // 软上限：满了就按块扩容，绝不丢兵
+    const start = this.ships.length
+    const grow = 64
+    for (let i = 0; i < grow; i += 1) this.ships.push(makeEmptyShip())
+    this.spawnCursor = start + 1
+    return start
   }
 
   private releasePipe(ship: Ship): void {
@@ -2284,6 +2444,10 @@ function makeEmptyShip(): Ship {
     crit: 0,
     hitR: 0,
     speed: 0,
+    heading: 0,
+    turnRate: 0,
+    accel: 0,
+    firingArc: 0,
     attackRange: 0,
     acquireRadius: 0,
     pierce: 0,

@@ -58,6 +58,7 @@ export interface Dict {
   hudForce: string
   hudField: string
   hudVs: string
+  phaseTooFar: string
   hudNeutral: string
   statusWon: string
   statusLost: string
@@ -182,6 +183,7 @@ const DICT: Record<Lang, Dict> = {
     hudForce: '兵力',
     hudField: '我方',
     hudVs: '敌方',
+    phaseTooFar: '距离过远，飞船无法到达',
     hudNeutral: '中立',
     statusWon: '星域肃清',
     statusLost: '母星失守',
@@ -302,6 +304,7 @@ const DICT: Record<Lang, Dict> = {
     hudForce: 'FORCE',
     hudField: 'MINE',
     hudVs: 'FOE',
+    phaseTooFar: 'Too far — ships cannot reach it',
     hudNeutral: 'NEUTRAL',
     statusWon: 'SECTOR CLEAR',
     statusLost: 'HOME LOST',

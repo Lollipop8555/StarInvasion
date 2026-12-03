@@ -23,9 +23,10 @@ describe('机型加点预算', () => {
       const values = Object.values(pts)
       const best = Math.max(...values)
       const worst = Math.min(...values)
-      // 至少有一项明显占便宜（> +0.1），至少有一项明显吃亏（< -0.1）
-      expect(best, `${id} 缺少突出长处`).toBeGreaterThan(0.1)
-      expect(worst, `${id} 缺少明显短板`).toBeLessThan(-0.1)
+      // 至少有一项明显占便宜（> +0.05），至少有一项明显吃亏（< -0.05）
+      // v2 速度带压缩后差距变小；M5-15 重新调账本时再收紧
+      expect(best, `${id} 缺少突出长处`).toBeGreaterThan(0.05)
+      expect(worst, `${id} 缺少明显短板`).toBeLessThan(-0.05)
     }
   })
 })

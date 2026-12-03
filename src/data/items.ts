@@ -20,6 +20,10 @@ export interface ItemDef {
   rarity: Rarity
   weight: number
   effects: ItemEffect[]
+  /** 道具质量增量：正数更重、负数更轻；未填视为 0 */
+  mass?: number
+  /** 每颗己方星驻军上限增量 */
+  garrisonCap?: number
   keyword?: KeywordId
   /** 一句话说明 */
   desc: string
@@ -123,6 +127,17 @@ const CURATED: readonly ItemDef[] = [
     ],
     desc: '出场护盾 +1，生命 +10%',
     descEn: 'Launch shield +1, HP +10%',
+  },
+  {
+    id: 'garrison-depot',
+    name: '殖民仓储',
+    nameEn: 'Garrison Depot',
+    rarity: 'rare',
+    weight: 6,
+    effects: [],
+    garrisonCap: 10,
+    desc: '每颗己方星驻军上限 +10',
+    descEn: 'Garrison cap +10 on every owned planet',
   },
   {
     id: 'hive-catalyst',
@@ -417,8 +432,65 @@ const GENERAL_ITEMS = buildItems(
   GENERAL_SEEDS.map(([id, zh, en, rarity, effects]) => ({ id, zh, en, rarity, effects })),
 )
 
+/**
+ * 道具质量增量：只标注会明显改变惯性的道具；未列出的为 0。
+ * 重甲/大口径变重，推进/轻量化变轻；具体数值会随平衡调整。
+ */
+const MASS_BY_ID: Record<string, number> = {
+  'warp-engine': -1,
+  'plasma': 0.5,
+  'heavy-frame': 2,
+  'scope': 0.5,
+  'shield-cap': 0.5,
+  'bulk-alloy': 1,
+  'dense-alloy': 2,
+  'braced-frame': 1.5,
+  'aegis-plate': 1.5,
+  'heavy-rounds': 1,
+  'siege-shell': 1.5,
+  'light-thrust': -1,
+  'rocket-assist': -0.5,
+  'vector-nozzle': -0.5,
+  'ceramic-plate': 1,
+  'ablative-plate': 2.5,
+  'bubble-cap': 0.5,
+  'layered-shield': 1.5,
+  'tank-kit': 2.5,
+  'assault-kit': 0.5,
+  'sniper-kit': 0.5,
+  'tri-tank': 2,
+  'tri-assault': 0.5,
+  'tri-sniper': 0.5,
+  'omni-core': 0.5,
+  'spec-guard-1': 1,
+  'spec-guard-2': 3,
+  'spec-guard-3': 2,
+  'spec-guard-5': 3.5,
+  'spec-bastion-4': 1,
+  'spec-bastion-5': 2,
+  'spec-lancer-2': 1,
+  'spec-lancer-5': 1.5,
+  'spec-colony-4': 1,
+  'spec-colony-5': 1.5,
+  'spec-salvager-4': 1,
+  'spec-salvager-5': 2,
+  'spec-warden-4': 1,
+  'spec-warden-5': 2,
+  'spec-striker-5': 0.5,
+  'spec-scout-4': -0.5,
+  'spec-scout-5': -1,
+  'spec-wraith-2': -0.5,
+  'spec-wraith-5': -1,
+  'spec-drone-4': -0.5,
+}
+
 /** 全部道具：11 件手工道具 + 60 件机型专属 + 48 件通用 */
-export const ITEMS: readonly ItemDef[] = [...CURATED, ...SPECIAL_ITEMS, ...GENERAL_ITEMS]
+export const ITEMS: readonly ItemDef[] = [...CURATED, ...SPECIAL_ITEMS, ...GENERAL_ITEMS].map(
+  (item) => ({
+    ...item,
+    mass: MASS_BY_ID[item.id] ?? item.mass ?? 0,
+  }),
+)
 
 export const ITEMS_BY_ID: Record<string, ItemDef> = Object.fromEntries(
   ITEMS.map((item) => [item.id, item]),

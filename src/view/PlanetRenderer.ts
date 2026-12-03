@@ -69,11 +69,13 @@ export class PlanetRenderer {
   private readonly icons: Phaser.GameObjects.Image[] = []
   private readonly stackIcons: Phaser.GameObjects.Image[][] = []
   private readonly planets: Planet[]
+  private readonly battle: Battle
   private fontSize = 0
   private resourceFontSize = 0
 
   constructor(scene: Phaser.Scene, battle: Battle) {
     this.planets = battle.planets
+    this.battle = battle
     this.gfx = scene.add.graphics().setDepth(2)
 
     for (const planet of this.planets) {
@@ -303,7 +305,8 @@ export class PlanetRenderer {
     if (!label) return
 
     const count = garrisonCount(planet)
-    label.setText(count > 999 ? `${(count / 1000).toFixed(1)}k` : String(count))
+    const shown = count > 999 ? `${(count / 1000).toFixed(1)}k` : String(count)
+    label.setText(claimed ? `${shown}/${this.battle.garrisonCapOf(planet)}` : shown)
     label.setPosition(planet.x, planet.y + planet.r + fontSize * 1.25 + 4)
     label.setColor(claimed ? `#${color.toString(16).padStart(6, '0')}` : CSS.dim)
   }
@@ -325,7 +328,8 @@ export class PlanetRenderer {
       return
     }
     const def = RESOURCES[planet.resource]
-    label.setText(`${resourceName(def)} · ${resourceBonus(def)}`)
+    const extra = planet.extraCap > 0 ? ` · 屯军+${planet.extraCap}` : ''
+    label.setText(`${resourceName(def)} · ${resourceBonus(def)}${extra}`)
     label.setColor(def.css)
     label.setPosition(planet.x, planet.y + planet.r + fontSize * 2.5 + 10)
     label.setVisible(true)

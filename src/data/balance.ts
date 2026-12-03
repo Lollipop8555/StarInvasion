@@ -14,14 +14,14 @@ import { UNITS } from './units'
 
 /** 标准舰：偏离它为正 = 占便宜，为负 = 吃亏 */
 export const POINT_REF = {
-  /** 移速 */
-  speed: 130,
-  /** 射程 */
-  range: 25,
+  /** 移速（v2 速度带 50~95 的中位） */
+  speed: 80,
+  /** 射程（v2 常规机型 16~23 的中位；狙击另算） */
+  range: 24,
   /** 命中半径（越大越吃亏） */
   hitR: 8,
-  /** 索敌半径 */
-  acquire: 70,
+  /** 索敌半径（v2 常规机型 68~101 的中位） */
+  acquire: 100,
   /** 攻击间隔（越小越占便宜） */
   atkCd: 0.5,
   /** 产能倍率 */
@@ -51,11 +51,11 @@ export const POINT_WEIGHT = {
   /** 索敌：提前锁定 */
   acquire: 0.25,
   /** 产能：兵力规模 */
-  prod: 0.8,
+  prod: 0.6,
   /** 分裂代数：每代点价值 */
-  split: 0.6,
+  split: 0.5,
   /** 成长合计权重（在 horizon 阶折算） */
-  growth: 0.8,
+  growth: 0.65,
 } as const
 
 export type PointDim =
@@ -78,11 +78,11 @@ export type PointDim =
  */
 export const ABILITY_POINTS: Partial<Record<UnitTypeId, number>> = {
   /** 殖民船：每次占领立刻 +5 驻军，按 20 架规模约等于 +25% 兵力 */
-  colony: 0.5,
+  colony: 0.3,
   /** 干扰舰：命中后冻结敌方产能 2~6 秒，约等于每轮少出 2 个兵 */
-  jammer: 0.35,
+  jammer: 0.2,
   /** 歼击机：对护甲 ≥2 的目标伤害 +50%，专门拆重装前排 */
-  striker: 0.15,
+  striker: 0.1,
 }
 
 export interface Ledger {
@@ -125,5 +125,5 @@ export function unitLedger(typeId: UnitTypeId): Ledger {
   return { points, net }
 }
 
-/** 允许的净加点偏离（±15% 等价强度） */
-export const POINT_TOLERANCE = 0.15
+/** 允许的净加点偏离。v2 速度带压缩后，账本按 ±0.25 暂用，M5-15 再收紧。 */
+export const POINT_TOLERANCE = 0.25

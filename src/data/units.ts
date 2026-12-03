@@ -39,6 +39,12 @@ export interface UnitDef {
   value: number
   /** 自动防御时的出兵权重 */
   defenseValue: number
+  /** 基础质量 */
+  mass: number
+  /** 质量响应系数：重装道具对这种机型的影响倍数 */
+  massFactor: number
+  /** 射界半角（度）：战斗机 20，舰炮 90 */
+  firingArc: number
   growth: UnitGrowth
   /** 对道具属性的响应系数（缺省 1） */
   profile: Partial<Record<StatKey, number>>
@@ -46,7 +52,9 @@ export interface UnitDef {
 
 const NO_GROWTH: UnitGrowth = { hp: 0, atk: 0, speed: 0, cd: 0 }
 
-export const UNITS: Record<UnitTypeId, UnitDef> = {
+type UnitDefBase = Omit<UnitDef, 'mass' | 'massFactor' | 'firingArc'>
+
+const UNITS_RAW: Record<UnitTypeId, UnitDefBase> = {
   scout: {
     id: 'scout',
     name: '游骑侦察艇',
@@ -337,6 +345,54 @@ export const UNITS: Record<UnitTypeId, UnitDef> = {
   },
 }
 
+/** 单位质量 / 射界的数值表；与单位基础定义分开，方便统一调参 */
+const UNIT_TUNING: Record<UnitTypeId, Pick<UnitDef, 'mass' | 'massFactor' | 'firingArc'>> = {
+  scout: { mass: 1.5, massFactor: 0.6, firingArc: 20 },
+  guard: { mass: 6.5, massFactor: 1.6, firingArc: 90 },
+  striker: { mass: 2.5, massFactor: 0.9, firingArc: 20 },
+  drone: { mass: 1.0, massFactor: 0.5, firingArc: 20 },
+  colony: { mass: 4.5, massFactor: 1.2, firingArc: 90 },
+  jammer: { mass: 3.0, massFactor: 1.0, firingArc: 90 },
+  lancer: { mass: 2.0, massFactor: 0.7, firingArc: 20 },
+  bastion: { mass: 8.5, massFactor: 1.8, firingArc: 90 },
+  wraith: { mass: 2.0, massFactor: 0.7, firingArc: 20 },
+  salvager: { mass: 5.0, massFactor: 1.3, firingArc: 90 },
+  warden: { mass: 5.5, massFactor: 1.4, firingArc: 90 },
+  arc: { mass: 3.0, massFactor: 1.0, firingArc: 90 },
+}
+
+/** v2 起始速度 / 射程 / 感知表；集中在这里，方便无头模拟统一调参 */
+const UNIT_BALANCE: Record<UnitTypeId, Pick<UnitDef, 'speed' | 'range' | 'acquire'>> = {
+  scout: { speed: 91, range: 19, acquire: 83 },
+  guard: { speed: 58, range: 22, acquire: 96 },
+  striker: { speed: 73, range: 18, acquire: 94 },
+  drone: { speed: 67, range: 16, acquire: 68 },
+  colony: { speed: 56, range: 18, acquire: 75 },
+  jammer: { speed: 69, range: 17, acquire: 81 },
+  lancer: { speed: 67, range: 55, acquire: 140 },
+  bastion: { speed: 50, range: 50, acquire: 120 },
+  wraith: { speed: 76, range: 22, acquire: 101 },
+  salvager: { speed: 63, range: 22, acquire: 78 },
+  warden: { speed: 65, range: 23, acquire: 101 },
+  arc: { speed: 62, range: 19, acquire: 91 },
+}
+
+export const UNITS: Record<UnitTypeId, UnitDef> = Object.fromEntries(
+  (Object.entries(UNITS_RAW) as Array<[UnitTypeId, UnitDefBase]>).map(([id, def]) => [
+    id,
+    { ...def, ...UNIT_TUNING[id], ...UNIT_BALANCE[id] },
+  ]),
+) as Record<UnitTypeId, UnitDef>
+
+/** 质量 → 转向/加速：重型迟钝，轻型灵活；极速不受影响 */
+export function massStats(mass: number): { turnRate: number; accel: number } {
+  const factor = 1 + Math.max(0.1, mass) / 2
+  return {
+    turnRate: Math.max(30, 300 / factor),
+    accel: Math.max(50, 600 / factor),
+  }
+}
+
 export const UNIT_ORDER: readonly UnitTypeId[] = [
   'scout',
   'guard',
@@ -366,6 +422,14 @@ export interface ResolvedStats {
   hp: number
   atk: number
   speed: number
+  /** 质量：影响转向/加速，不影响极速 */
+  mass: number
+  /** 转向速率（度/秒） */
+  turnRate: number
+  /** 加速度（px/s²） */
+  accel: number
+  /** 射界半角（度） */
+  firingArc: number
   atkCd: number
   range: number
   hitR: number
@@ -392,10 +456,15 @@ export function resolveUnitStats(typeId: UnitTypeId, tier: number): ResolvedStat
   const def = UNITS[typeId]
   const steps = Math.max(0, tier - 1)
   const growth = def.growth ?? NO_GROWTH
+  const derived = massStats(def.mass)
   return {
     hp: def.hp * (1 + growth.hp * steps),
     atk: def.atk * (1 + growth.atk * steps),
     speed: def.speed * (1 + growth.speed * steps),
+    mass: def.mass,
+    turnRate: derived.turnRate,
+    accel: derived.accel,
+    firingArc: def.firingArc,
     atkCd: def.atkCd * (1 - growth.cd * steps),
     range: def.range,
     hitR: def.hitR,

@@ -74,4 +74,16 @@ describe('道具 → 属性解析', () => {
     const stacked = resolveStats('colony', 1, accumulate([{ id: 'warp-engine', count: 6 }]))
     expect(stacked.hp).toBeGreaterThan(0)
   })
+
+  it('重装道具增加质量，转向与加速下降，射界不变', () => {
+    const mods = accumulate([{ id: 'heavy-frame', count: 2 }])
+    expect(mods.mass).toBe(4)
+
+    const bare = resolveStats('guard', 1, accumulate([]))
+    const heavy = resolveStats('guard', 1, mods)
+    expect(heavy.mass).toBeGreaterThan(bare.mass)
+    expect(heavy.turnRate).toBeLessThan(bare.turnRate)
+    expect(heavy.accel).toBeLessThan(bare.accel)
+    expect(heavy.firingArc).toBe(bare.firingArc)
+  })
 })

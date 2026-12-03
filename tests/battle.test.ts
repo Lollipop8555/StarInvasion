@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { SIEGE_TIME } from '../src/constants'
 import { LEVELS } from '../src/data/levels'
 import { Battle } from '../src/sim/battle'
-import { garrisonCount } from '../src/sim/planet'
+import { garrisonCount, unitHp } from '../src/sim/planet'
+import { accumulate } from '../src/sim/resolve'
 import { generateStarMap } from '../src/sim/starmap'
 import { OWNER } from '../src/sim/types'
 
@@ -46,6 +47,82 @@ describe('Battle 生命周期', () => {
     expect(garrisonCount(home)).toBeGreaterThan(before)
   })
 
+  it('出港飞船带朝向与惯性参数', () => {
+    const battle = new Battle({ seed: 3, level: LEVELS[2]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    battle.addLane(home.id, enemy.id, 1)
+    for (let i = 0; i < 30; i++) battle.step(1 / 60)
+
+    const ship = battle.ships.find((item) => item.alive && item.owner === OWNER.player)
+    expect(ship).toBeDefined()
+    expect(ship!.turnRate).toBeGreaterThan(0)
+    expect(ship!.accel).toBeGreaterThan(0)
+    expect(ship!.firingArc).toBeGreaterThan(0)
+    expect(Number.isFinite(ship!.heading)).toBe(true)
+  })
+
+  it('驻军达到上限后停止生产', () => {
+    const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [
+      { typeId: 'striker', tier: 1, count: home.garrisonCap, topHp: unitHp('striker', 1) },
+    ]
+    const before = garrisonCount(home)
+    for (let i = 0; i < 300; i++) battle.step(1 / 60)
+    expect(garrisonCount(home)).toBe(before)
+    expect(garrisonCount(home)).toBeLessThanOrEqual(home.garrisonCap)
+  })
+
+  it('殖民仓储道具提高己方驻军上限', () => {
+    const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    const before = battle.garrisonCapOf(home)
+    battle.setLoadout(accumulate([{ id: 'garrison-depot', count: 2 }]))
+    expect(battle.garrisonCapOf(home)).toBe(before + 20)
+
+    const enemy = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    expect(battle.garrisonCapOf(enemy)).toBe(enemy.garrisonCap)
+  })
+
+  it('飞船池可以动态扩容，不丢兵', () => {
+    const battle = new Battle({ seed: 3, level: LEVELS[0]!, ai: false })
+    battle.ships.length = 0
+    const home = battle.planets[battle.homePlanetId]!
+    const target = battle.planets.find((planet) => planet.owner !== home.owner)!
+    battle.addLane(home.id, target.id, 1)
+    for (let i = 0; i < 60; i++) battle.step(1 / 60)
+    expect(battle.ships.length).toBeGreaterThan(0)
+    expect(battle.ships.some((ship) => ship.alive)).toBe(true)
+  })
+
+  it('玩家只能沿相位线相邻星球建线', () => {
+    const battle = makeBattle(1, 4)
+    const home = battle.planets[battle.homePlanetId]!
+    const neighbor = battle.neighborsOf(home.id)[0]
+    expect(neighbor).toBeDefined()
+    expect(battle.orderLane(home.id, neighbor!.id, 1)).not.toBeNull()
+
+    const far = battle.planets.find(
+      (planet) => planet.id !== home.id && !battle.areAdjacent(home.id, planet.id),
+    )
+    expect(far).toBeDefined()
+    expect(battle.orderLane(home.id, far!.id, 1)).toBeNull()
+  })
+
+  it('AI 只沿相位线建线', () => {
+    const battle = new Battle({ seed: 9, level: LEVELS[3]! })
+    let sawLane = false
+    for (let i = 0; i < 60 * 60; i++) {
+      battle.step(1 / 60)
+      if (!sawLane && battle.lanes.some((lane) => lane.alive)) sawLane = true
+    }
+    expect(sawLane).toBe(true)
+    for (const lane of battle.lanes) {
+      expect(battle.areAdjacent(lane.a, lane.b)).toBe(true)
+    }
+  })
+
   it('只要攻击管线还在，守军就留在场上不撤回', () => {
     const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
     const home = battle.planets[battle.homePlanetId]!
@@ -81,7 +158,7 @@ describe('Battle 生命周期', () => {
     expect(defenderFrames).toBeGreaterThan(0)
   })
 
-  it('线断之后不再标记为受威胁', () => {
+  it('圈内敌军清空后才不再标记为受威胁', () => {
     const battle = new Battle({ seed: 7, level: LEVELS[4]!, ai: false })
     const home = battle.planets[battle.homePlanetId]!
     home.stacks = [{ typeId: 'striker', tier: 1, count: 10, topHp: 100 }]
@@ -93,12 +170,21 @@ describe('Battle 生命周期', () => {
     for (let i = 0; i < 60 * 6; i++) battle.step(1 / 60)
     expect(battle.zones[enemy.id]!.threatened).toBe(true)
 
-    // 对外走廊不允许手动拆，这里直接让它失效来验证后续行为
+    // 对外走廊不允许手动拆，这里直接让它失效；圈内还有玩家舰，仍算受威胁
     lane.alive = false
     home.stacks.length = 0
     for (let i = 0; i < 60 * 10; i++) battle.step(1 / 60)
+    const zone = battle.zones[enemy.id]!
+    expect(zone.threatened).toBe(true)
 
-    expect(battle.zones[enemy.id]!.threatened).toBe(false)
+    // 清空圈内玩家舰后，才解除威胁状态
+    const internals = battle as unknown as { despawn(ship: unknown): void }
+    for (const id of zone.ships.slice()) {
+      const ship = battle.ships[id]
+      if (ship && ship.alive && ship.owner === OWNER.player) internals.despawn(ship)
+    }
+    for (let i = 0; i < 60; i++) battle.step(1 / 60)
+    expect(zone.threatened).toBe(false)
   })
 
   it('守军待命时不会误伤自己的星球', () => {
@@ -140,8 +226,8 @@ describe('Battle 生命周期', () => {
     const lane = battle.addLane(home.id, enemy.id, 1)
     expect(lane).not.toBeNull()
 
-    // 围困 4 秒才算占领，给足时间
-    for (let i = 0; i < 60 * 14; i++) battle.step(1 / 60)
+    // 围困 SIEGE_TIME 秒才算占领；v2 航速更慢，给足 45 秒
+    for (let i = 0; i < 60 * 45; i++) battle.step(1 / 60)
 
     expect(enemy.owner).toBe(OWNER.player)
     // 线在占领那一刻就该断开，而不是继续把进攻方的兵灌进新到手的星
@@ -162,7 +248,7 @@ describe('Battle 生命周期', () => {
     enemy.lastAttacker = OWNER.player
 
     battle.addLane(home.id, enemy.id, 1)
-    for (let i = 0; i < 60 * 22; i++) battle.step(1 / 60)
+    for (let i = 0; i < 60 * 45; i++) battle.step(1 / 60)
 
     expect(enemy.owner).toBe(OWNER.player)
     // 用蜂群打下来的星就该继续产蜂群，而不是变成默认机型
@@ -482,6 +568,25 @@ describe('管线规则', () => {
     expect(battle.ships.some((ship) => ship.alive && ship.state === 'return')).toBe(true)
   })
 
+  it('撤回的普通舰落地后按原机型回到驻军', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[3]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.baseProd = 0
+    home.activeType = 'scout'
+    home.stacks = [{ typeId: 'scout', tier: 1, count: 20, topHp: unitHp('scout', 1) }]
+    const neutral = battle.planets.find((planet) => planet.owner === OWNER.neutral)!
+    const lane = battle.addLane(home.id, neutral.id, 1)!
+    for (let i = 0; i < 60 * 3; i++) battle.step(1 / 60)
+
+    expect(battle.withdrawLane(lane.id)).toBe(true)
+    const before = garrisonCount(home)
+    for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
+
+    expect(garrisonCount(home)).toBeGreaterThan(before)
+    expect(home.stacks.some((stack) => stack.typeId === 'scout')).toBe(true)
+    expect(home.stacks.some((stack) => stack.typeId === 'drone')).toBe(false)
+  })
+
   it('laneAt 只会命中自己的线', () => {
     const battle = makeBattle(9, 3)
     for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
@@ -572,6 +677,53 @@ describe('管线规则', () => {
     }
 
     expect(sawFieldSplit).toBe(true)
+  })
+
+  it('同战场圈内可以看到星球另一侧的敌人', () => {
+    const battle = new Battle({ seed: 7, level: LEVELS[0]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    const enemyPlanet = battle.planets.find((planet) => planet.owner === OWNER.enemy)!
+    const neutral = battle.planets.find((planet) => planet.owner === OWNER.neutral)!
+    neutral.baseProd = 0
+    neutral.stacks = [{ typeId: 'guard', tier: 1, count: 1000, topHp: 100 }]
+
+    const internals = battle as unknown as {
+      addLaneFor(owner: number, from: number, to: number, batch: number): unknown
+      updateTargets(dt: number): void
+    }
+    battle.addLane(home.id, neutral.id, 1)
+    internals.addLaneFor(OWNER.enemy, enemyPlanet.id, neutral.id, 1)
+
+    for (let i = 0; i < 60 * 12; i++) battle.step(1 / 60)
+
+    const playerShip = battle.ships.find(
+      (ship) => ship.alive && ship.owner === OWNER.player && ship.zoneId === neutral.id,
+    )
+    const enemyShip = battle.ships.find(
+      (ship) => ship.alive && ship.owner === OWNER.enemy && ship.zoneId === neutral.id,
+    )
+    expect(playerShip).toBeDefined()
+    expect(enemyShip).toBeDefined()
+    if (!playerShip || !enemyShip) return
+
+    // 人为放在星球两侧，距离远超感知半径，但仍在同一个战场圈内
+    playerShip.x = neutral.x - 120
+    playerShip.y = neutral.y
+    playerShip.laneId = -1
+    playerShip.targetShip = -1
+    playerShip.state = 'fight'
+    playerShip.hp = playerShip.maxHp
+    enemyShip.x = neutral.x + 120
+    enemyShip.y = neutral.y
+    enemyShip.laneId = -1
+    enemyShip.targetShip = -1
+    enemyShip.state = 'fight'
+    enemyShip.hp = enemyShip.maxHp
+
+    internals.updateTargets(1 / 60)
+    const target = playerShip.targetShip >= 0 ? battle.ships[playerShip.targetShip] : null
+    expect(target?.alive).toBe(true)
+    expect(target?.owner).toBe(OWNER.enemy)
   })
 
   it('不同航道上的舰船不会互相锁定', () => {

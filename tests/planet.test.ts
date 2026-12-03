@@ -19,6 +19,8 @@ function makePlanet(overrides: Partial<Planet> = {}): Planet {
     activeType: 'striker',
     prodAcc: 0,
     baseProd: 1,
+    garrisonCap: 60,
+    extraCap: 0,
     frozenUntil: 0,
     swarmReturnBuffer: 0,
     lastAttacker: OWNER.neutral,

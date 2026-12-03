@@ -1,4 +1,11 @@
-import { WORLD_HEIGHT, WORLD_WIDTH, MIN_PLANET_DIST } from '../constants'
+import {
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  MIN_PLANET_DIST,
+  GARRISON_CAP_BASE,
+  RESOURCE_EXTRA_CAP_MIN,
+  RESOURCE_EXTRA_CAP_MAX,
+} from '../constants'
 import type { LevelConfig } from '../data/levels'
 import { PLANET_KIND_LIST } from '../data/planetKinds'
 import type { PlanetKind } from '../data/planetKinds'
@@ -88,6 +95,16 @@ function dist2(a: Point, b: Point): number {
   return dx * dx + dy * dy
 }
 
+/**
+ * 资源星额外屯军：用种子 + 星球下标做哈希，避免动主 RNG 序列。
+ * 这样新增字段不会改变既有星图布局，v1 基线仍可对比。
+ */
+function extraCapFor(seed: number, index: number): number {
+  const span = RESOURCE_EXTRA_CAP_MAX - RESOURCE_EXTRA_CAP_MIN + 1
+  const mixed = Math.imul(seed ^ ((index + 1) * 0x9e3779b1), 0x85ebca6b) >>> 0
+  return RESOURCE_EXTRA_CAP_MIN + (mixed % span)
+}
+
 export function generateStarMap(seed: number, cfg: LevelConfig): Planet[] {
   const rng = new Rng(seed ^ (cfg.level * 0x9e3779b1))
   const points = layout(rng, cfg.planets)
@@ -159,6 +176,8 @@ export function generateStarMap(seed: number, cfg: LevelConfig): Planet[] {
     const isPlayer = playerSet.has(index)
     const isEnemy = enemySet.has(index)
     const isGold = goldIndices.has(index)
+    const isResource = isGold || resourceByIndex.has(index)
+    const extraCap = isResource ? extraCapFor(seed, index) : 0
 
     const owner = isPlayer ? OWNER.player : isEnemy ? OWNER.enemy : OWNER.neutral
     const r = 28 + rng.range(0, 8) + (isGold ? 2 : 0)
@@ -166,10 +185,10 @@ export function generateStarMap(seed: number, cfg: LevelConfig): Planet[] {
     const garrison = isPlayerHome || isEnemyHome
       ? 20
       : isPlayer
-        ? rng.int(10, 16)
+        ? rng.int(18, 27)
         : isEnemy
-          ? rng.int(12, 19)
-          : rng.int(6, 15)
+          ? rng.int(20, 29)
+          : rng.int(56, 61)
     const activeType = isPlayerHome
       ? 'striker'
       : (GALAXY_UNIT_ORDER[rng.int(0, GALAXY_UNIT_ORDER.length)] as UnitTypeId)
@@ -188,6 +207,8 @@ export function generateStarMap(seed: number, cfg: LevelConfig): Planet[] {
       activeType,
       prodAcc: 0,
       baseProd: 1,
+      garrisonCap: GARRISON_CAP_BASE + extraCap,
+      extraCap,
       frozenUntil: 0,
       swarmReturnBuffer: 0,
       lastAttacker: owner,

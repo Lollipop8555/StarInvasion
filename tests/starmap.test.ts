@@ -95,4 +95,20 @@ describe('generateStarMap', () => {
     expect(home!.stacks.length).toBeGreaterThan(0)
     expect(home!.stacks[0]!.count).toBe(20)
   })
+
+  it('资源星额外屯军上限在 10~20，普通星为 0', () => {
+    for (const cfg of LEVELS) {
+      const planets = generateStarMap(12345, cfg)
+      for (const planet of planets) {
+        const isResource = planet.gold || planet.resource !== null
+        if (isResource) {
+          expect(planet.extraCap).toBeGreaterThanOrEqual(10)
+          expect(planet.extraCap).toBeLessThanOrEqual(20)
+        } else {
+          expect(planet.extraCap).toBe(0)
+        }
+        expect(planet.garrisonCap).toBe(60 + planet.extraCap)
+      }
+    }
+  })
 })

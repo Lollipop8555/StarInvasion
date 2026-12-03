@@ -50,6 +50,11 @@ export function laneWidth(batchAB: number, batchBA: number): number {
   return 44 + batch * 8
 }
 
+/** 在途拦截带宽：航道局部边长的 20%，夹在 45~120px */
+export function interceptionBand(laneLength: number): number {
+  return Math.max(45, Math.min(120, laneLength * 0.2))
+}
+
 export function createLane(
   id: number,
   a: number,

@@ -58,6 +58,8 @@ export class BattleScene extends Phaser.Scene {
   private shipRenderer!: ShipRenderer
   private laneRenderer!: LaneRenderer
   private zoneRenderer!: ZoneRenderer
+  private phaseGfx!: Phaser.GameObjects.Graphics
+  private phaseHint!: Phaser.GameObjects.Text
   private effects!: Effects
   private dragGfx!: Phaser.GameObjects.Graphics
   private starGfx!: Phaser.GameObjects.Graphics
@@ -84,6 +86,7 @@ export class BattleScene extends Phaser.Scene {
   private accumulator = 0
   private speed = 1
   private paused = false
+  private lowDetail = false
   private readonly pointers = new Map<number, { x: number; y: number }>()
   private pinchDistance = 0
   private lastChargeTier = 1
@@ -246,6 +249,20 @@ export class BattleScene extends Phaser.Scene {
     this.laneRenderer = new LaneRenderer(this)
     this.shipRenderer = new ShipRenderer(this, MAX_SHIPS)
     this.effects = new Effects(this)
+    this.phaseGfx = this.add.graphics().setDepth(0)
+    this.drawPhaseLinks()
+    this.phaseHint = this.add
+      .text(0, 0, '', {
+        fontFamily: 'system-ui, -apple-system, "PingFang SC", sans-serif',
+        fontSize: '14px',
+        color: '#FF8A9A',
+        stroke: '#070B14',
+        strokeThickness: 3,
+        align: 'center',
+      })
+      .setOrigin(0.5)
+      .setDepth(6)
+      .setVisible(false)
     this.dragGfx = this.add.graphics().setDepth(5)
 
     const uiRoot = document.getElementById('ui')
@@ -331,7 +348,8 @@ export class BattleScene extends Phaser.Scene {
     if (!this.paused && this.battle.status === 'running') {
       this.accumulator += dt * this.speed
       let steps = 0
-      while (this.accumulator >= TICK && steps < 4) {
+      const maxSteps = this.speed > 1 ? 5 : 3
+      while (this.accumulator >= TICK && steps < maxSteps) {
         this.battle.step(TICK)
         this.accumulator -= TICK
         steps += 1
@@ -347,6 +365,10 @@ export class BattleScene extends Phaser.Scene {
     this.uiAccumulator += dt
     if (this.uiAccumulator >= 0.1) {
       this.uiAccumulator = 0
+      let alive = 0
+      for (const ship of this.battle.ships) if (ship.alive) alive += 1
+      this.lowDetail = alive > 800
+      this.effects.setLowDetail(this.lowDetail)
       this.syncHud()
       const view = this.cameras.main.worldView
       this.minimap?.update(this.battle, 0.1, {
@@ -560,11 +582,12 @@ export class BattleScene extends Phaser.Scene {
   private handleEvents(): void {
     for (const event of this.battle.drainEvents()) {
       if (event.kind === 'hit') {
+        if (this.lowDetail) continue
         this.effects.hit(event.x, event.y)
         sfx.hit()
       } else if (event.kind === 'kill') {
         this.effects.kill(event.x, event.y)
-        sfx.kill()
+        if (!this.lowDetail) sfx.kill()
       } else if (event.kind === 'capture') {
         const planet = this.battle.planets[event.planetId]
         if (planet) {
@@ -576,16 +599,34 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  /** 相位线：淡色底图，告诉玩家哪些星球之间可以建线 */
+  private drawPhaseLinks(): void {
+    const g = this.phaseGfx
+    g.clear()
+    const byId = new Map(this.battle.planets.map((planet) => [planet.id, planet]))
+    for (const link of this.battle.phaseGraph.links) {
+      const a = byId.get(link.a)
+      const b = byId.get(link.b)
+      if (!a || !b) continue
+      g.lineStyle(1, 0x24304a, 0.65)
+      g.lineBetween(a.x, a.y, b.x, b.y)
+    }
+  }
+
   private drawDrag(): void {
     const g = this.dragGfx
     g.clear()
     if (!this.drag) {
       this.lastChargeTier = 1
+      this.phaseHint.setVisible(false)
       return
     }
 
     const source = this.battle.planets[this.drag.sourceId]
-    if (!source) return
+    if (!source) {
+      this.phaseHint.setVisible(false)
+      return
+    }
 
     const held = (this.time.now - this.drag.holdStart) / 1000
     const batch = this.drag.moved ? this.drag.batch : this.batchForHold(held)
@@ -598,16 +639,29 @@ export class BattleScene extends Phaser.Scene {
     // 悬浮线段：直观显示当前蓄力档位，替代原来的环绕进度圈
     this.drawChargePips(g, source, batch)
 
-    if (!this.drag.moved) return
+    if (!this.drag.moved) {
+      this.phaseHint.setVisible(false)
+      return
+    }
 
     const width = batch <= 1 ? 1 : batch === 2 ? 3 : batch === 3 ? 6 : 10
-    g.lineStyle(width, COLORS.player, 0.45)
+    const { target, invalid } = this.raycastDrag(source, this.drag.x, this.drag.y)
+    const color = invalid ? 0xff6b81 : COLORS.player
+    g.lineStyle(width, color, invalid ? 0.65 : 0.45)
     g.lineBetween(source.x, source.y, this.drag.x, this.drag.y)
 
-    const { target } = this.raycastDrag(source, this.drag.x, this.drag.y)
-    if (target) {
-      g.lineStyle(1.5, COLORS.player, 0.9)
-      g.strokeCircle(target.x, target.y, target.r + 8)
+    if (invalid) {
+      g.lineStyle(2, 0xff6b81, 0.95)
+      g.strokeCircle(invalid.x, invalid.y, invalid.r + 10)
+      this.phaseHint.setText(t().phaseTooFar)
+      this.phaseHint.setPosition(invalid.x, invalid.y - invalid.r - 18)
+      this.phaseHint.setVisible(true)
+    } else {
+      this.phaseHint.setVisible(false)
+      if (target) {
+        g.lineStyle(1.5, COLORS.player, 0.9)
+        g.strokeCircle(target.x, target.y, target.r + 8)
+      }
     }
   }
 
@@ -778,8 +832,8 @@ export class BattleScene extends Phaser.Scene {
         if (this.drag.moved) {
           const { target } = this.raycastDrag(source, this.drag.x, this.drag.y)
           if (target && target.id !== source.id) {
-            this.battle.addLane(source.id, target.id, this.drag.batch)
-            sfx.ui()
+            const lane = this.battle.orderLane(source.id, target.id, this.drag.batch)
+            if (lane) sfx.ui()
           }
         } else if (this.time.now - this.drag.holdStart < 220) {
           this.openWheel(source, pointer)
@@ -867,10 +921,35 @@ export class BattleScene extends Phaser.Scene {
     source: Planet,
     x: number,
     y: number,
-  ): { target: Planet | null; sources: number[] } {
+  ): { target: Planet | null; sources: number[]; invalid: Planet | null } {
+    const hovered = this.planetAt(x, y)
+    if (hovered && hovered.id !== source.id && !this.battle.areAdjacent(source.id, hovered.id)) {
+      return { target: null, sources: [source.id], invalid: hovered }
+    }
+
+    const direct = pickDragTarget(source, this.battle.planets, x, y, HIT_SCALE)
+    if (direct && direct.id !== source.id) {
+      if (this.battle.areAdjacent(source.id, direct.id)) {
+        return { target: direct, sources: [source.id], invalid: null }
+      }
+      return { target: null, sources: [source.id], invalid: direct }
+    }
+
+    // 指针没落在合法目标上：吸附到离指针最近的相位线邻居
+    let best: Planet | null = null
+    let bestDist = Infinity
+    for (const planet of this.battle.neighborsOf(source.id)) {
+      const dist = Math.hypot(planet.x - x, planet.y - y)
+      if (dist < bestDist) {
+        bestDist = dist
+        best = planet
+      }
+    }
+    const snapRadius = Math.max(70, source.r * 2.5)
     return {
-      target: pickDragTarget(source, this.battle.planets, x, y, HIT_SCALE),
+      target: best && bestDist <= snapRadius ? best : null,
       sources: [source.id],
+      invalid: null,
     }
   }
 }

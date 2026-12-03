@@ -3,7 +3,7 @@ import { ITEMS_BY_ID } from '../data/items'
 import type { StatKey } from '../data/stats'
 import { applySoftCap } from '../data/stats'
 import type { ResolvedStats } from '../data/units'
-import { UNITS } from '../data/units'
+import { UNITS, massStats } from '../data/units'
 import type { UnitTypeId } from '../sim/types'
 
 const STAT_KEYS: readonly StatKey[] = [
@@ -27,6 +27,10 @@ const STAT_KEYS: readonly StatKey[] = [
 export interface LoadoutMods {
   /** 各属性的原始累计增量（未乘机型系数、未过软上限） */
   raw: Record<StatKey, number>
+  /** 道具质量累计（未乘机型系数） */
+  mass: number
+  /** 每颗己方星驻军上限累计 */
+  garrisonCap: number
   keywords: Set<KeywordId>
   /** 已装备机型数量，用于混编协同协议 */
   unitCount: number
@@ -39,7 +43,7 @@ function zeroRaw(): Record<StatKey, number> {
 }
 
 export function emptyMods(unitCount = 0): LoadoutMods {
-  return { raw: zeroRaw(), keywords: new Set(), unitCount }
+  return { raw: zeroRaw(), mass: 0, garrisonCap: 0, keywords: new Set(), unitCount }
 }
 
 /** 把已购买的道具折算成原始增量 */
@@ -49,6 +53,8 @@ export function accumulate(items: readonly ItemStack[], unitCount = 0): LoadoutM
     const def = ITEMS_BY_ID[stack.id]
     if (!def) continue
     if (def.keyword) mods.keywords.add(def.keyword)
+    mods.mass += (def.mass ?? 0) * stack.count
+    mods.garrisonCap += (def.garrisonCap ?? 0) * stack.count
     for (const effect of def.effects) {
       mods.raw[effect.stat] += effect.value * stack.count
     }
@@ -96,10 +102,17 @@ export function resolveStats(
   const disableBonus = applySoftCap(contribute('disable'), 'disable')
   const captureBonus = applySoftCap(contribute('capture'), 'capture')
 
+  const mass = Math.max(0.1, def.mass + mods.mass * def.massFactor)
+  const derived = massStats(mass)
+
   return {
     hp: def.hp * (1 + growth.hp * steps) * (1 + hpBonus),
     atk: def.atk * (1 + growth.atk * steps) * (1 + atkBonus),
     speed: def.speed * (1 + growth.speed * steps) * (1 + speedBonus),
+    mass,
+    turnRate: derived.turnRate,
+    accel: derived.accel,
+    firingArc: def.firingArc,
     atkCd: Math.max(0.08, def.atkCd * (1 - growth.cd * steps) * (1 - cdBonus)),
     range: def.range * (1 + rangeBonus),
     hitR: def.hitR,

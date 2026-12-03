@@ -1,3 +1,4 @@
+import { GARRISON_CAP_BASE } from '../constants'
 import { PLANET_KIND_LIST } from '../data/planetKinds'
 import type { PlanetKind } from '../data/planetKinds'
 import { NON_GOLD_RESOURCES } from '../data/resources'
@@ -1230,6 +1231,7 @@ export function buildBattle(
     const isPlayerAnchor = galaxyId === field.anchors.player
     const isEnemyAnchor = galaxyId === field.anchors.enemy
     const stacks = source.stacks.map((stack) => ({ ...stack }))
+    const extraCap = source.gold || source.resource !== null ? 10 + (galaxyId % 11) : 0
     if (source.fought === 0 && (isPlayerAnchor || isEnemyAnchor) && stacks.length > 0) {
       const first = stacks[0] as UnitStack
       first.count = 20
@@ -1249,6 +1251,8 @@ export function buildBattle(
       activeType: source.activeType,
       prodAcc: 0,
       baseProd: 1,
+      garrisonCap: GARRISON_CAP_BASE + extraCap,
+      extraCap,
       frozenUntil: 0,
       swarmReturnBuffer: 0,
       lastAttacker: source.owner,

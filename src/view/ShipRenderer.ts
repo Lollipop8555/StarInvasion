@@ -24,14 +24,24 @@ const TEXTURE_BY_TYPE: Record<UnitTypeId, string> = {
 /** 飞船：与 sim 飞船数组按下标一一对应，用可见性做对象池。 */
 export class ShipRenderer {
   private readonly sprites: Phaser.GameObjects.Image[] = []
+  private readonly scene: Phaser.Scene
 
   constructor(scene: Phaser.Scene, capacity: number) {
+    this.scene = scene
     for (let i = 0; i < capacity; i++) {
       this.sprites.push(scene.add.image(0, 0, TEX.scout).setVisible(false).setDepth(3))
     }
   }
 
+  /** 飞船池动态扩容时，渲染层同步分块补精灵 */
+  private ensureCapacity(count: number): void {
+    while (this.sprites.length < count) {
+      this.sprites.push(this.scene.add.image(0, 0, TEX.scout).setVisible(false).setDepth(3))
+    }
+  }
+
   sync(battle: Battle): void {
+    this.ensureCapacity(battle.ships.length)
     for (let i = 0; i < this.sprites.length; i++) {
       const sprite = this.sprites[i] as Phaser.GameObjects.Image
       const ship = battle.ships[i]
@@ -45,10 +55,7 @@ export class ShipRenderer {
       const texture = ship.gen > 0 ? TEX.droneChild : TEXTURE_BY_TYPE[ship.typeId]
       if (sprite.texture.key !== texture) sprite.setTexture(texture)
       sprite.setPosition(ship.x, ship.y)
-
-      if (ship.vx !== 0 || ship.vy !== 0) {
-        sprite.setRotation(Math.atan2(ship.vy, ship.vx))
-      }
+      sprite.setRotation(ship.heading)
 
       const tint = ownerColor(ship.owner)
       if (sprite.tintTopLeft !== tint) sprite.setTint(tint)

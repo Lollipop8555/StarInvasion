@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "pace": "vite-node scripts/pace.ts",
     "icons": "vite-node scripts/gen-item-icons.ts"
   },
   "dependencies": {

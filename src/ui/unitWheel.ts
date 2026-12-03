@@ -1,21 +1,25 @@
-import { UNIT_ORDER, UNITS } from '../data/units'
+import { UNITS } from '../data/units'
 import { unitName } from '../i18n'
 import type { UnitTypeId } from '../sim/types'
 import { UNIT_CSS } from '../view/palette'
-import { unitGlyph } from './glyph'
+import { setGlyph, unitGlyph } from './glyph'
 
 const RADIUS = 100
+/** 编队上限 6 个槽位，轮盘不再按全部机型建节点 */
+const MAX_SLOTS = 6
 
-interface WheelEntry {
+interface WheelSlot {
   node: HTMLButtonElement
+  glyph: SVGSVGElement
   pips: HTMLElement[]
+  typeId: UnitTypeId | null
 }
 
-/** 星球旁的环形兵种轮盘：几何图形 + 阶数刻度 */
+/** 星球旁的环形兵种轮盘：固定 6 槽，按已拥有数量均分角度 */
 export class UnitWheel {
   private readonly root: HTMLDivElement
   private readonly plate: HTMLDivElement
-  private readonly entries = new Map<UnitTypeId, WheelEntry>()
+  private readonly slots: WheelSlot[] = []
   private pick: ((type: UnitTypeId) => void) | null = null
 
   constructor(parent: HTMLElement) {
@@ -36,17 +40,14 @@ export class UnitWheel {
     this.plate.className = 'wheel-plate'
     this.root.append(this.plate)
 
-    UNIT_ORDER.forEach((typeId, index) => {
-      const angle = -Math.PI / 2 + (index / UNIT_ORDER.length) * Math.PI * 2
+    for (let index = 0; index < MAX_SLOTS; index++) {
       const node = document.createElement('button')
       node.type = 'button'
       node.className = 'wheel-btn'
-      node.style.color = UNIT_CSS[typeId] ?? '#fff'
-      node.dataset.x = String(Math.cos(angle) * RADIUS)
-      node.dataset.y = String(Math.sin(angle) * RADIUS)
-      node.title = unitName(UNITS[typeId])
+      node.style.display = 'none'
 
-      node.append(unitGlyph(typeId))
+      const glyph = unitGlyph('scout')
+      node.append(glyph)
 
       const tier = document.createElement('span')
       tier.className = 'wheel-tier'
@@ -60,13 +61,15 @@ export class UnitWheel {
 
       node.addEventListener('pointerdown', (event) => event.stopPropagation())
       node.addEventListener('click', () => {
+        const typeId = this.slots[index]?.typeId
+        if (!typeId) return
         this.pick?.(typeId)
         this.close()
       })
 
-      this.entries.set(typeId, { node, pips })
+      this.slots.push({ node, glyph, pips, typeId: null })
       this.root.append(node)
-    })
+    }
 
     parent.append(this.root)
   }
@@ -97,19 +100,31 @@ export class UnitWheel {
     this.plate.style.width = `${plateSize}px`
     this.plate.style.height = `${plateSize}px`
 
-    const ownedMap = new Map(owned.map((slot) => [slot.typeId, slot.tier]))
+    const list = owned.slice(0, MAX_SLOTS)
+    const count = list.length
+    for (let index = 0; index < MAX_SLOTS; index++) {
+      const slot = this.slots[index]
+      if (!slot) continue
+      const item = list[index]
+      if (!item) {
+        slot.typeId = null
+        slot.node.style.display = 'none'
+        continue
+      }
 
-    for (const [typeId, entry] of this.entries) {
-      const tier = ownedMap.get(typeId)
-      const first = entry.node.dataset.x
-      const second = entry.node.dataset.y
-      entry.node.style.display = tier ? 'flex' : 'none'
-      entry.node.title = unitName(UNITS[typeId])
-      entry.node.style.left = `${cx + Number(first)}px`
-      entry.node.style.top = `${cy + Number(second)}px`
-      entry.node.classList.toggle('wheel-btn--active', typeId === current)
-      entry.pips.forEach((pip, index) => {
-        pip.classList.toggle('on', tier !== undefined && index < tier)
+      slot.typeId = item.typeId
+      slot.node.style.display = 'flex'
+      slot.node.style.color = UNIT_CSS[item.typeId] ?? '#fff'
+      slot.node.title = unitName(UNITS[item.typeId])
+      setGlyph(slot.glyph, item.typeId)
+
+      // 只按当前拥有的数量均分角度：3 个就 120°，6 个就 60°
+      const angle = -Math.PI / 2 + (index / Math.max(1, count)) * Math.PI * 2
+      slot.node.style.left = `${cx + Math.cos(angle) * RADIUS}px`
+      slot.node.style.top = `${cy + Math.sin(angle) * RADIUS}px`
+      slot.node.classList.toggle('wheel-btn--active', item.typeId === current)
+      slot.pips.forEach((pip, pipIndex) => {
+        pip.classList.toggle('on', pipIndex < item.tier)
       })
     }
   }

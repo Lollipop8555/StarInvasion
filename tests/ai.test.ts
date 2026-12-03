@@ -6,7 +6,7 @@ import { Battle } from '../src/sim/battle'
 import type { Lane } from '../src/sim/lane'
 import { garrisonCount } from '../src/sim/planet'
 import { OWNER } from '../src/sim/types'
-import type { Planet } from '../src/sim/types'
+import type { Owner, Planet } from '../src/sim/types'
 
 function withTier(tier: number): LevelConfig {
   return { ...LEVELS[2]!, tier }
@@ -34,18 +34,23 @@ describe('敌方 AI', () => {
     expect(aiStrengthOf(10, 1)).toBeCloseTo(1.65)
     expect(aiStrengthOf(100, 1)).toBeCloseTo(2.6)
 
-    expect(AI_PROFILES[0]!.maxLanes).toBe(1)
-    expect(AI_PROFILES[3]!.maxLanes).toBeGreaterThan(AI_PROFILES[2]!.maxLanes)
+    expect(AI_PROFILES[3]!.batch).toBeGreaterThanOrEqual(AI_PROFILES[0]!.batch)
+    expect(AI_PROFILES[3]!.reserve).toBeGreaterThanOrEqual(AI_PROFILES[0]!.reserve)
   })
 
-  it('T0 只保持一条进攻线', () => {
+  it('T0 每次只做一个决策，不设全局进攻线上限', () => {
     const battle = new Battle({ seed: 31, level: withTier(0) })
     let maxLanes = 0
-    for (let i = 0; i < 60 * 30; i++) {
+    let maxNewPerStep = 0
+    for (let i = 0; i < 60 * 45; i++) {
+      const before = enemyLanes(battle)
       battle.step(1 / 60)
-      maxLanes = Math.max(maxLanes, enemyLanes(battle))
+      const after = enemyLanes(battle)
+      maxNewPerStep = Math.max(maxNewPerStep, Math.max(0, after - before))
+      maxLanes = Math.max(maxLanes, after)
     }
-    expect(maxLanes).toBe(1)
+    expect(maxNewPerStep).toBeLessThanOrEqual(1)
+    expect(maxLanes).toBeGreaterThanOrEqual(1)
   })
 
   it('T2 攒够 20 驻军前不出兵', () => {
@@ -127,15 +132,16 @@ describe('敌方 AI', () => {
     expect(garrisonCount(home)).toBeGreaterThanOrEqual(0)
   })
 
-  it('同一个源星球不会重复刷出管线', () => {
+  it('同一对星球之间只有一条线', () => {
     const battle = new Battle({ seed: 13, level: LEVELS[3]! })
     for (let i = 0; i < 60 * 20; i++) battle.step(1 / 60)
-    const bySource = new Map<number, number>()
+    const pairs = new Set<string>()
     for (const lane of battle.lanes) {
       if (!lane.alive || lane.ownerAB !== OWNER.enemy) continue
-      bySource.set(lane.a, (bySource.get(lane.a) ?? 0) + 1)
+      const key = lane.a < lane.b ? `${lane.a}-${lane.b}` : `${lane.b}-${lane.a}`
+      expect(pairs.has(key), `重复管线 ${key}`).toBe(false)
+      pairs.add(key)
     }
-    for (const count of bySource.values()) expect(count).toBe(1)
   })
 })
 
@@ -151,6 +157,8 @@ function makePlanet(overrides: Partial<Planet> & Pick<Planet, 'id' | 'x' | 'y'>)
     activeType: 'striker',
     prodAcc: 0,
     baseProd: 1,
+    garrisonCap: 60,
+    extraCap: 0,
     frozenUntil: 0,
     swarmReturnBuffer: 0,
     lastAttacker: OWNER.neutral,
@@ -194,7 +202,9 @@ describe('AI 选靶的额外策略', () => {
 describe('AI 增援', () => {
   it('自家星快被打空时，从后方调兵而不是继续进攻', () => {
     const battle = new Battle({ seed: 3, level: LEVELS[4]!, ai: true })
-    const [a, b, c] = battle.planets
+    const b = battle.planets[0]!
+    const a = battle.neighborsOf(b.id).find((planet) => planet.id !== b.id)!
+    const c = battle.planets.find((planet) => planet.id !== a.id && planet.id !== b.id)!
     for (const planet of battle.planets) {
       planet.stacks.length = 0
       planet.baseProd = 0
@@ -233,5 +243,58 @@ describe('AI 增援', () => {
       }
     }
     expect(sawReinforce, '应当出现过 a → b 的增援线').toBe(true)
+  })
+
+  it('源星已经在进攻时，也允许开一条紧急增援线', () => {
+    const battle = new Battle({ seed: 3, level: LEVELS[4]!, ai: true })
+    const b = battle.planets[0]!
+    const a = battle.neighborsOf(b.id).find((planet) => planet.id !== b.id)!
+    const other = battle.planets.find((planet) => planet.id !== a.id && planet.id !== b.id)!
+    const c = battle.planets.find(
+      (planet) => planet.id !== a.id && planet.id !== b.id && planet.id !== other.id,
+    )!
+
+    for (const planet of battle.planets) {
+      planet.stacks.length = 0
+      planet.baseProd = 0
+      planet.owner = OWNER.neutral
+    }
+    a.owner = OWNER.enemy
+    a.lastAttacker = OWNER.enemy
+    a.stacks = [{ typeId: 'striker', tier: 1, count: 30, topHp: 100 }]
+    b.owner = OWNER.enemy
+    b.lastAttacker = OWNER.enemy
+    b.stacks = [{ typeId: 'striker', tier: 1, count: 7, topHp: 100 }]
+    c.owner = OWNER.player
+    c.lastAttacker = OWNER.player
+    c.stacks = [{ typeId: 'striker', tier: 1, count: 1, topHp: 100 }]
+
+    // 让 a 已经有一条对外进攻线，模拟进攻预算被占满
+    const internals = battle as unknown as {
+      addLaneFor(owner: Owner, from: number, to: number, batch: number): unknown
+    }
+    internals.addLaneFor(OWNER.enemy, a.id, other.id, 1)
+
+    // 玩家从 c 进攻 b，b 受攻
+    battle.addLane(c.id, b.id, 1)
+
+    let sawReinforce = false
+    for (let i = 0; i < 60 * 15; i++) {
+      battle.step(1 / 60)
+      if (
+        battle.lanes.some(
+          (lane) =>
+            lane.alive &&
+            lane.autoAB &&
+            lane.ownerAB === OWNER.enemy &&
+            lane.a === a.id &&
+            lane.b === b.id,
+        )
+      ) {
+        sawReinforce = true
+        break
+      }
+    }
+    expect(sawReinforce, '源星已在进攻时仍应增援受攻星').toBe(true)
   })
 })

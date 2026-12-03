@@ -19,6 +19,12 @@ export const MIN_PLANET_DIST = 290
 export const MAX_SHIPS = 600
 export const TICK = 1 / 60
 
+/** 每星基础驻军上限；资源星在此基础上额外增加 */
+export const GARRISON_CAP_BASE = 60
+/** 资源星额外屯军上限的生成范围 */
+export const RESOURCE_EXTRA_CAP_MIN = 10
+export const RESOURCE_EXTRA_CAP_MAX = 20
+
 /** 管线基础发射间隔（秒） */
 export const LANE_INTERVAL = 0.35
 /** 管线在途容量的每船占位长度（像素） */
@@ -34,7 +40,7 @@ export const CHARGE_TIERS: ReadonlyArray<{ at: number; batch: number }> = [
 ]
 
 /** 占领需要的围困时间（秒）：敌方在场且守军清空后持续这么久才易主 */
-export const SIEGE_TIME = 4
+export const SIEGE_TIME = 12
 
 /** 自动防御出兵速率（艘/秒） */
 export const AUTO_DEFENSE_RATE = 7

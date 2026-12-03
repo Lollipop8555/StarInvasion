@@ -45,6 +45,10 @@ export interface Planet {
   activeType: UnitTypeId
   prodAcc: number
   baseProd: number
+  /** 当前驻军上限（基础 60 + 资源星额外） */
+  garrisonCap: number
+  /** 资源星额外屯军上限；普通星为 0 */
+  extraCap: number
   frozenUntil: number
   swarmReturnBuffer: number
   /** 最后一个对它造成伤害的阵营，用于驻军清零时判定归属 */
@@ -82,6 +86,20 @@ export interface Zone {
   centroids: Array<{ x: number; y: number; count: number }>
 }
 
+/** 相位线：星图生成时确定的合法航道 */
+export interface PhaseLink {
+  a: number
+  b: number
+  len: number
+}
+
+/** 相位线图：移动与攻击只能沿这些边发生 */
+export interface PhaseGraph {
+  links: PhaseLink[]
+  /** 邻接表；adjacency[i] = 与星球 i 相连的星球 id */
+  adjacency: number[][]
+}
+
 export interface Ship {
   id: number
   alive: boolean
@@ -104,6 +122,14 @@ export interface Ship {
   crit: number
   hitR: number
   speed: number
+  /** 当前朝向（弧度） */
+  heading: number
+  /** 转向速率（弧度/秒） */
+  turnRate: number
+  /** 加速度（px/s²） */
+  accel: number
+  /** 射界半角（弧度） */
+  firingArc: number
   attackRange: number
   acquireRadius: number
   /** 穿甲：无视目标护甲的比例 0~1 */

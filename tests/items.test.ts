@@ -26,8 +26,10 @@ describe('道具池', () => {
     for (const item of ITEMS) {
       expect(ids.has(item.id), `重复 id: ${item.id}`).toBe(false)
       ids.add(item.id)
-      // 纯 keyword 道具（链式反应/混编/虹吸）允许没有数值效果
-      if (!item.keyword) expect(item.effects.length, `${item.id} 没有效果`).toBeGreaterThan(0)
+      // 纯 keyword / 纯上限道具允许没有数值效果
+      if (!item.keyword && !item.garrisonCap) {
+        expect(item.effects.length, `${item.id} 没有效果`).toBeGreaterThan(0)
+      }
     }
   })
 

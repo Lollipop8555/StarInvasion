@@ -6,8 +6,6 @@ import { OWNER } from './types'
 export type AiTier = 0 | 1 | 2 | 3
 
 export interface AiProfile {
-  /** 同时存在的进攻管线上限 */
-  maxLanes: number
   /** 每次出兵数量 */
   batch: number
   /** 保留驻军（低于这个数不出兵） */
@@ -15,10 +13,10 @@ export interface AiProfile {
 }
 
 export const AI_PROFILES: readonly AiProfile[] = [
-  { maxLanes: 1, batch: 1, reserve: 10 },
-  { maxLanes: 2, batch: 2, reserve: 8 },
-  { maxLanes: 2, batch: 3, reserve: 20 },
-  { maxLanes: 4, batch: 3, reserve: 20 },
+  { batch: 1, reserve: 10 },
+  { batch: 2, reserve: 8 },
+  { batch: 3, reserve: 20 },
+  { batch: 3, reserve: 20 },
 ]
 
 /** AI 强度：场次与危机度共同决定，0.8 ~ 2.6 */
@@ -43,6 +41,8 @@ export interface TargetOptions {
   expedition?: ReadonlySet<number>
   /** 本次可投入的兵力（驻军 − 保留量）；用于"打不打得动"的可行性衰减 */
   available?: number
+  /** 额外候选过滤：例如只允许沿相位线相邻的目标 */
+  allowed?: (planet: Planet) => boolean
 }
 
 /**
@@ -59,6 +59,7 @@ export function pickTarget(
 
   for (const planet of planets) {
     if (planet.owner === source.owner) continue
+    if (options.allowed && !options.allowed(planet)) continue
 
     const dist = distance(source.x, source.y, planet.x, planet.y) || 1
     const strength = garrisonCount(planet)

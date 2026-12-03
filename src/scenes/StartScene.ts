@@ -11,6 +11,13 @@ import { StartPanel } from '../ui/start'
 import { COLORS } from '../view/palette'
 import { drawStars, makeStars } from '../view/starfield'
 import type { Star } from '../view/starfield'
+import { TEX } from '../view/textures'
+
+interface DecorShip {
+  sprite: Phaser.GameObjects.Image
+  vx: number
+  vy: number
+}
 
 /** 开始页：纯黑星空 + 标题 + 继续/新游戏/战绩 */
 export class StartScene extends Phaser.Scene {
@@ -20,6 +27,7 @@ export class StartScene extends Phaser.Scene {
   private guidePanel: GuidePanel | null = null
   private stars: Star[] = []
   private starGfx: Phaser.GameObjects.Graphics | null = null
+  private readonly decorShips: DecorShip[] = []
   private starting = false
 
   constructor() {
@@ -36,6 +44,8 @@ export class StartScene extends Phaser.Scene {
     drawStars(this.starGfx, this.stars, 0)
 
     this.drawDecor()
+    this.decorShips.length = 0
+    this.spawnDecorShips()
 
     const run = loadRun()
     const uiRoot = document.getElementById('ui')
@@ -135,8 +145,80 @@ export class StartScene extends Phaser.Scene {
     })
   }
 
-  override update(time: number): void {
+  override update(time: number, delta: number): void {
     if (this.starGfx) drawStars(this.starGfx, this.stars, time / 1000)
+
+    const dt = Math.min(delta, 50) / 1000
+    const view = this.viewBounds()
+    const pad = 36
+    const left = view.left + pad
+    const right = view.right - pad
+    const top = view.top + pad
+    const bottom = view.bottom - pad
+
+    for (const ship of this.decorShips) {
+      const sprite = ship.sprite
+      sprite.x += ship.vx * dt
+      sprite.y += ship.vy * dt
+      if (right > left) {
+        if (sprite.x < left) {
+          sprite.x = left
+          ship.vx = Math.abs(ship.vx)
+        } else if (sprite.x > right) {
+          sprite.x = right
+          ship.vx = -Math.abs(ship.vx)
+        }
+      }
+      if (bottom > top) {
+        if (sprite.y < top) {
+          sprite.y = top
+          ship.vy = Math.abs(ship.vy)
+        } else if (sprite.y > bottom) {
+          sprite.y = bottom
+          ship.vy = -Math.abs(ship.vy)
+        }
+      }
+      sprite.setRotation(Math.atan2(ship.vy, ship.vx))
+    }
+  }
+
+  /** 当前相机可见世界范围 */
+  private viewBounds(): { left: number; top: number; right: number; bottom: number } {
+    const cam = this.cameras.main
+    const width = cam.width / cam.zoom
+    const height = cam.height / cam.zoom
+    return {
+      left: cam.scrollX,
+      top: cam.scrollY,
+      right: cam.scrollX + width,
+      bottom: cam.scrollY + height,
+    }
+  }
+
+  /** 首页背景的几架巡航舰：在当前视图内反弹，低透明度，不抢 UI 焦点 */
+  private spawnDecorShips(): void {
+    const specs = [
+      { key: TEX.scout, fx: 0.16, fy: 0.33, vx: 26, vy: 9, scale: 0.85, tint: COLORS.player },
+      { key: TEX.striker, fx: 0.84, fy: 0.4, vx: -24, vy: 11, scale: 0.8, tint: COLORS.enemy },
+      { key: TEX.drone, fx: 0.22, fy: 0.72, vx: 30, vy: -12, scale: 0.75, tint: COLORS.player },
+      { key: TEX.wraith, fx: 0.8, fy: 0.68, vx: -28, vy: -9, scale: 0.8, tint: COLORS.enemy },
+      { key: TEX.lancer, fx: 0.52, fy: 0.24, vx: 20, vy: 14, scale: 0.9, tint: COLORS.neutral },
+      { key: TEX.arc, fx: 0.6, fy: 0.78, vx: -22, vy: -13, scale: 0.8, tint: COLORS.neutral },
+    ] as const
+
+    const view = this.viewBounds()
+    const width = view.right - view.left
+    const height = view.bottom - view.top
+    for (const spec of specs) {
+      const sprite = this.add
+        .image(view.left + spec.fx * width, view.top + spec.fy * height, spec.key)
+        .setScale(spec.scale)
+        .setAlpha(0.48)
+        .setTint(spec.tint)
+        .setDepth(0.5)
+        .setRotation(Math.atan2(spec.vy, spec.vx))
+      this.decorShips.push({ sprite, vx: spec.vx, vy: spec.vy })
+    }
   }
 
   /** 背景里几颗柔和的星球与航道，暗示玩法 */
