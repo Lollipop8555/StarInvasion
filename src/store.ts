@@ -55,6 +55,8 @@ export function newRun(seed: number, starter: UnitTypeId): RunState {
   for (const planet of galaxy.planets) {
     if (planet.owner !== OWNER.player) continue
     planet.activeType = starter
+    planet.activeTier = 1
+    planet.manual = false
     planet.stacks = planet.stacks.map((stack) => ({
       ...stack,
       typeId: starter,
@@ -66,6 +68,8 @@ export function newRun(seed: number, starter: UnitTypeId): RunState {
   for (const planet of galaxy.planets) {
     if (planet.owner !== OWNER.enemy) continue
     planet.activeType = enemyStarter
+    planet.activeTier = 1
+    planet.manual = false
     planet.stacks = planet.stacks.map((stack) => ({
       ...stack,
       typeId: enemyStarter,
@@ -163,6 +167,11 @@ export function loadRun(): RunState | null {
           topHp: unitHp(enemyStarter, 1),
         }))
       }
+    }
+    // 旧存档没有“默认生产阶数/是否手动指定”字段：补默认值，交给开战时的第一张卡规则
+    for (const planet of parsed.galaxy.planets) {
+      if (typeof planet.activeTier !== 'number') planet.activeTier = 1
+      if (typeof planet.manual !== 'boolean') planet.manual = false
     }
     applyEnemyTypes(parsed.galaxy, parsed.enemy.roster)
 

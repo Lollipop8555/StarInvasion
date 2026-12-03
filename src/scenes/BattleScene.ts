@@ -14,12 +14,11 @@ import {
 } from '../game/galaxy'
 import { archiveRun } from '../game/records'
 import { t } from '../i18n'
-import { creditsFor } from '../sim/economy'
+import { battleCredits, creditsFor } from '../sim/economy'
 import { Battle } from '../sim/battle'
 import { distance } from '../sim/math'
 import { garrisonCount, unitHp } from '../sim/planet'
 import { accumulate } from '../sim/resolve'
-import { ownedTypes } from '../run/roster'
 import { enemyTiers, runEnemyTurn } from '../run/enemy'
 import type { Planet } from '../sim/types'
 import { OWNER } from '../sim/types'
@@ -162,6 +161,22 @@ export class BattleScene extends Phaser.Scene {
       planets = setup.planets
       this.localToGalaxy = setup.localToGalaxy
       seed = (run.seed ^ (run.battleIndex * 2654435761)) >>> 0
+      // 玩家没有手动指定过生产的星球，默认跟随编队第一张卡；
+      // 手动指定的卡如果已经被卖掉/合成掉，也回退到第一张卡
+      const first = run.roster.slots[0]
+      if (first) {
+        const ownedCards = new Set(run.roster.slots.map((slot) => `${slot.typeId}:${slot.tier}`))
+        for (const planet of planets) {
+          if (planet.owner !== OWNER.player) continue
+          const keep =
+            planet.manual &&
+            ownedCards.has(`${planet.activeType}:${planet.activeTier ?? 1}`)
+          if (keep) continue
+          planet.activeType = first.typeId
+          planet.activeTier = first.tier
+          planet.manual = false
+        }
+      }
     } else {
       config = applyDifficulty(levelConfig(devLevel || run.level))
     }
@@ -522,7 +537,10 @@ export class BattleScene extends Phaser.Scene {
         const gold = this.battle.planets.filter(
           (planet) => planet.owner === OWNER.player && planet.gold,
         ).length
-        run.credits += creditsFor(captured, this.battle.time, gold)
+        run.credits += battleCredits(true, captured, this.battle.time, gold, run.battleIndex)
+      } else {
+        // 失败也给保底，避免输一场后彻底没钱补强
+        run.credits += battleCredits(false, 0, this.battle.time, 0, run.battleIndex)
       }
 
       run.battleIndex += 1
@@ -900,9 +918,12 @@ export class BattleScene extends Phaser.Scene {
     const event = pointer.event as PointerEvent | undefined
     const x = event?.clientX ?? window.innerWidth / 2
     const y = event?.clientY ?? window.innerHeight / 2
-    const owned = this.run ? ownedTypes(this.run.roster) : []
-    this.wheel.open(x, y, planet.activeType, owned, (type) => {
-      this.battle.setActiveType(planet.id, type)
+    const cards = this.run
+      ? this.run.roster.slots.map((slot) => ({ typeId: slot.typeId, tier: slot.tier }))
+      : []
+    const current = { typeId: planet.activeType, tier: planet.activeTier ?? 1 }
+    this.wheel.open(x, y, current, cards, (card) => {
+      this.battle.setActiveType(planet.id, card.typeId, card.tier)
       sfx.ui()
     })
   }

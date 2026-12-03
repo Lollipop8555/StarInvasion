@@ -72,6 +72,15 @@ export function addCard(
   return { ok: true, merged: true, tier: current }
 }
 
+/** 把一张卡排到编队最前：它将成为没有手动指定生产的星球的默认生产卡 */
+export function moveToFront(roster: Roster, index: number): boolean {
+  if (index <= 0 || index >= roster.slots.length) return false
+  const [slot] = roster.slots.splice(index, 1)
+  if (!slot) return false
+  roster.slots.unshift(slot)
+  return true
+}
+
 /** 是否还能与另一个同名同阶实例手动合成（返回合成后的阶数） */
 export function mergeTierOf(roster: Roster, index: number): number | null {
   const target = roster.slots[index]

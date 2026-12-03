@@ -13,6 +13,7 @@ interface WheelSlot {
   glyph: SVGSVGElement
   pips: HTMLElement[]
   typeId: UnitTypeId | null
+  tier: number
 }
 
 /** 星球旁的环形兵种轮盘：固定 6 槽，按已拥有数量均分角度 */
@@ -20,7 +21,7 @@ export class UnitWheel {
   private readonly root: HTMLDivElement
   private readonly plate: HTMLDivElement
   private readonly slots: WheelSlot[] = []
-  private pick: ((type: UnitTypeId) => void) | null = null
+  private pick: ((card: { typeId: UnitTypeId; tier: number }) => void) | null = null
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div')
@@ -61,13 +62,13 @@ export class UnitWheel {
 
       node.addEventListener('pointerdown', (event) => event.stopPropagation())
       node.addEventListener('click', () => {
-        const typeId = this.slots[index]?.typeId
-        if (!typeId) return
-        this.pick?.(typeId)
+        const slot = this.slots[index]
+        if (!slot?.typeId) return
+        this.pick?.({ typeId: slot.typeId, tier: slot.tier })
         this.close()
       })
 
-      this.slots.push({ node, glyph, pips, typeId: null })
+      this.slots.push({ node, glyph, pips, typeId: null, tier: 1 })
       this.root.append(node)
     }
 
@@ -81,9 +82,9 @@ export class UnitWheel {
   open(
     clientX: number,
     clientY: number,
-    current: UnitTypeId,
+    current: { typeId: UnitTypeId; tier: number },
     owned: ReadonlyArray<{ typeId: UnitTypeId; tier: number }>,
-    onPick: (type: UnitTypeId) => void,
+    onPick: (card: { typeId: UnitTypeId; tier: number }) => void,
   ): void {
     this.pick = onPick
     this.root.style.display = 'block'
@@ -113,6 +114,7 @@ export class UnitWheel {
       }
 
       slot.typeId = item.typeId
+      slot.tier = item.tier
       slot.node.style.display = 'flex'
       slot.node.style.color = UNIT_CSS[item.typeId] ?? '#fff'
       slot.node.title = unitName(UNITS[item.typeId])
@@ -122,7 +124,10 @@ export class UnitWheel {
       const angle = -Math.PI / 2 + (index / Math.max(1, count)) * Math.PI * 2
       slot.node.style.left = `${cx + Math.cos(angle) * RADIUS}px`
       slot.node.style.top = `${cy + Math.sin(angle) * RADIUS}px`
-      slot.node.classList.toggle('wheel-btn--active', item.typeId === current)
+      slot.node.classList.toggle(
+        'wheel-btn--active',
+        item.typeId === current.typeId && item.tier === current.tier,
+      )
       slot.pips.forEach((pip, pipIndex) => {
         pip.classList.toggle('on', pipIndex < item.tier)
       })

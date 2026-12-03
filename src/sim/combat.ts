@@ -1,10 +1,10 @@
 import { UNITS } from '../data/units'
 import type { Ship } from './types'
 
-/** 护甲减伤：armor=12 时约 33% */
+/** 护甲减伤：伤害倍率 = 6/(6+armor)；armor=12 时约 33% 伤害（67% 减伤） */
 export function armorMultiplier(armor: number): number {
   if (armor <= 0) return 1
-  return 1 - 6 / (6 + armor)
+  return 6 / (6 + armor)
 }
 
 /** 目标优先级：value / hp，血量用定点值换算成"点" */

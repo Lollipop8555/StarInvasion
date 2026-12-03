@@ -74,6 +74,33 @@ describe('Battle 生命周期', () => {
     expect(garrisonCount(home)).toBeLessThanOrEqual(home.garrisonCap)
   })
 
+  it('按星球指定的卡阶生产，而不是编队最高阶', () => {
+    const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = []
+    home.activeType = 'striker'
+    home.activeTier = 1
+    home.manual = true
+    battle.setLoadout(accumulate([]), { striker: 3 })
+
+    for (let i = 0; i < 120; i++) battle.step(1 / 60)
+
+    const stack = home.stacks.find((item) => item.typeId === 'striker')
+    expect(stack).toBeDefined()
+    expect(stack!.tier).toBe(1)
+  })
+
+  it('手动切换生产时写入卡阶并标记为手动', () => {
+    const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
+    const home = battle.planets[battle.homePlanetId]!
+
+    battle.setActiveType(home.id, 'guard', 2)
+
+    expect(home.activeType).toBe('guard')
+    expect(home.activeTier).toBe(2)
+    expect(home.manual).toBe(true)
+  })
+
   it('殖民仓储道具提高己方驻军上限', () => {
     const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
     const home = battle.planets[battle.homePlanetId]!

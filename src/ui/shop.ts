@@ -1,6 +1,6 @@
 import { ITEMS_BY_ID } from '../data/items'
-import { itemDesc, itemName, rarityLabel, t, unitDesc, unitName, unitRole, unitShort } from '../i18n'
-import { UNIT_ORDER, UNITS } from '../data/units'
+import { itemDesc, itemName, rarityLabel, statLabel, t, unitDesc, unitName, unitRole, unitShort } from '../i18n'
+import { GALAXY_UNIT_ORDER, UNITS } from '../data/units'
 import type { UnitDef } from '../data/units'
 import { rerollPrice } from '../run/shop'
 import type { ShopOffer } from '../run/shop'
@@ -30,11 +30,14 @@ const ICON_BUY =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3 V13 M3 8 H13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>'
 const ICON_SELL =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 4.4 H12.8 M6 4.4 V3.2 A0.9 0.9 0 0 1 6.9 2.3 H9.1 A0.9 0.9 0 0 1 10 3.2 V4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 4.4 L5 13 A0.9 0.9 0 0 0 5.9 13.9 H10.1 A0.9 0.9 0 0 0 11 13 L11.5 4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const ICON_TO_TOP =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3 H12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M8 13 V6 M4.8 9 L8 5.8 L11.2 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
 export interface ShopCallbacks {
   onBuy(offer: ShopOffer): void
   onSell(index: number): void
   onMerge(index: number): void
+  onMoveToFront(index: number): void
   onReroll(): void
   onContinue(): void
   onPickStarter(typeId: UnitTypeId): void
@@ -83,6 +86,12 @@ interface DetailSpec {
   secondary?: {
     label: string
     icon: 'merge'
+    run: () => void
+  }
+  tertiary?: {
+    label: string
+    icon: 'toTop'
+    disabled?: boolean
     run: () => void
   }
   primary?: {
@@ -185,7 +194,7 @@ export class ShopPanel {
     // ---- 起始机选择
     this.starterWrap = document.createElement('div')
     this.starterWrap.className = 'starter-grid'
-    for (const typeId of UNIT_ORDER) {
+    for (const typeId of GALAXY_UNIT_ORDER) {
       const def = UNITS[typeId]
       const node = document.createElement('button')
       node.type = 'button'
@@ -420,7 +429,7 @@ export class ShopPanel {
     this.backBtn.textContent = t().backHome
     this.backBtn.style.display = mode === 'starter' ? 'inline-flex' : 'none'
     this.starters.forEach(({ root, name, role, desc }, index) => {
-      const typeId = UNIT_ORDER[index]
+      const typeId = GALAXY_UNIT_ORDER[index]
       if (!typeId) return
       const def = UNITS[typeId]
       name.textContent = unitName(def)
@@ -623,6 +632,12 @@ export class ShopPanel {
             run: () => this.callbacks.onMerge(index),
           }
         : undefined,
+      tertiary: {
+        label: t().moveToFront,
+        icon: 'toTop',
+        disabled: index === 0,
+        run: () => this.callbacks.onMoveToFront(index),
+      },
       primary: {
         label: t().sell,
         icon: 'sell',
@@ -762,6 +777,22 @@ export class ShopPanel {
       return btn
     }
 
+    if (spec.tertiary) {
+      const tertiary = spec.tertiary
+      actions.append(
+        makeAction(
+          ICON_TO_TOP,
+          tertiary.label,
+          'shop-btn',
+          () => {
+            this.closeDetail()
+            tertiary.run()
+          },
+          tertiary.disabled ?? false,
+        ),
+      )
+    }
+
     if (spec.secondary) {
       const secondary = spec.secondary
       actions.append(
@@ -869,12 +900,22 @@ function unitRows(def: UnitDef): DetailRow[] {
   const growth = def.growth
   const perTier = (value: number): string =>
     value > 0 ? t().perTier(Math.round(value * 100)) : '—'
-  return [
+  const rows: DetailRow[] = [
     { label: t().statHp, value: perTier(growth.hp) },
     { label: t().statAtk, value: perTier(growth.atk) },
     { label: t().statSpeed, value: perTier(growth.speed) },
     { label: t().statAtkCd, value: `${def.atkCd.toFixed(1)}s` },
   ]
+
+  // 机型对各维度的响应系数：同一件道具装在不同机型上收益不同的来源
+  const dims = ['hp', 'atk', 'atkCd', 'speed', 'range', 'prod', 'armor'] as const
+  for (const dim of dims) {
+    const value = def.profile[dim] ?? 1
+    if (Math.abs(value - 1) < 0.005) continue
+    rows.push({ label: statLabel(dim), value: `×${value.toFixed(2)}` })
+  }
+
+  return rows
 }
 
 /** 鼠标拖拽横向滚动（触屏用原生手势，这里只处理鼠标） */

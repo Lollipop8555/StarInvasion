@@ -46,6 +46,7 @@ export interface Dict {
   toastKeepOne: string
   mergeAction: (tier: string) => string
   mergeDone: (tier: string) => string
+  moveToFront: string
   cutLane: string
   recallLane: string
   lockOn: string
@@ -179,6 +180,7 @@ const DICT: Record<Lang, Dict> = {
     toastKeepOne: '至少保留一个机型',
     mergeAction: (tier: string) => `合并 → ${tier} 阶`,
     mergeDone: (tier: string) => `合成成功 · 已升到 ${tier} 阶`,
+    moveToFront: '排到最前',
     cutLane: '断开管线',
     recallLane: '撤回管线',
     lockOn: '已锁定：刷新与换关都保留',
@@ -312,6 +314,7 @@ const DICT: Record<Lang, Dict> = {
     toastKeepOne: 'Keep at least one ship',
     mergeAction: (tier: string) => `Merge → Tier ${tier}`,
     mergeDone: (tier: string) => `Merged · now tier ${tier}`,
+    moveToFront: 'Move to front',
     cutLane: 'Cut lane',
     recallLane: 'Recall lane',
     lockOn: 'Locked: kept across rerolls and sectors',

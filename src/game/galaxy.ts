@@ -57,6 +57,10 @@ export interface GalaxyPlanet {
   resource: ResourceId | null
   gold: boolean
   activeType: UnitTypeId
+  /** 当前星球的默认生产阶数；缺省时回退到编队里该机型的最高阶 */
+  activeTier?: number
+  /** 玩家是否手动指定过这颗星的生产；false/undefined 时跟随编队第一张卡 */
+  manual?: boolean
   fought: number
   stacks: UnitStack[]
 }
@@ -1400,6 +1404,8 @@ export function buildBattle(
       gold: source.gold,
       stacks,
       activeType: source.activeType,
+      activeTier: source.activeTier ?? 1,
+      manual: source.manual ?? false,
       prodAcc: 0,
       baseProd: 1,
       garrisonCap: GARRISON_CAP_BASE + extraCap,
@@ -1440,6 +1446,8 @@ export function applyBattleResult(
     const target = planetOf(galaxy, galaxyId)
     target.owner = planet.owner
     target.activeType = planet.activeType
+    target.activeTier = planet.activeTier ?? target.activeTier ?? 1
+    target.manual = planet.manual ?? target.manual ?? false
     target.stacks = planet.stacks.map((stack) => ({ ...stack }))
     target.fought += 1
   })

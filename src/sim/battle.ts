@@ -169,12 +169,13 @@ export class Battle {
       for (const planet of this.planets) {
         if (planet.owner !== OWNER.enemy) continue
         if (garrisonCount(planet) <= CONTACT_GARRISON_CAP) continue
+        const tier = Math.max(1, planet.activeTier ?? 1)
         planet.stacks = [
           {
             typeId: planet.activeType,
-            tier: 1,
+            tier,
             count: CONTACT_GARRISON_CAP,
-            topHp: Math.round(resolveUnitStats(planet.activeType, 1).hp * FP),
+            topHp: Math.round(resolveUnitStats(planet.activeType, tier).hp * FP),
           },
         ]
       }
@@ -401,10 +402,12 @@ export class Battle {
     return best
   }
 
-  setActiveType(planetId: number, typeId: UnitTypeId): void {
+  setActiveType(planetId: number, typeId: UnitTypeId, tier?: number): void {
     const planet = this.planets[planetId]
     if (!planet || planet.owner !== OWNER.player) return
     planet.activeType = typeId
+    planet.activeTier = Math.max(1, Math.min(4, tier ?? this.tierFor(OWNER.player, typeId)))
+    planet.manual = true
   }
 
   /** 应用玩家构筑（机型阶数与道具），影响之后出厂的飞船 */
@@ -738,7 +741,7 @@ export class Battle {
         continue
       }
       planet.prodAcc += planet.baseProd * def.prodMul * (1 + bonus) * dt
-      const tier = this.tierFor(planet.owner, planet.activeType)
+      const tier = Math.max(1, planet.activeTier ?? this.tierFor(planet.owner, planet.activeType))
       while (planet.prodAcc >= 1 && count < limit) {
         planet.prodAcc -= 1
         addUnit(planet, planet.activeType, tier)

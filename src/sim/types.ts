@@ -43,6 +43,10 @@ export interface Planet {
   gold: boolean
   stacks: UnitStack[]
   activeType: UnitTypeId
+  /** 当前星球的默认生产阶数；缺省时回退到编队里该机型的最高阶 */
+  activeTier?: number
+  /** 玩家是否手动指定过这颗星的生产；false/undefined 时跟随编队第一张卡 */
+  manual?: boolean
   prodAcc: number
   baseProd: number
   /** 当前驻军上限（基础 60 + 资源星额外） */

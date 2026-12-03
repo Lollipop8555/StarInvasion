@@ -10,11 +10,12 @@ import { OWNER } from '../src/sim/types'
 import {
   applyEnemyTypes,
   createEnemyState,
+  enemyArchetype,
   enemyStarterFor,
   enemyTiers,
   runEnemyTurn,
 } from '../src/run/enemy'
-import { MAX_SLOTS, MAX_TIER } from '../src/run/roster'
+import { createRoster, MAX_SLOTS, MAX_TIER } from '../src/run/roster'
 
 function readyGalaxy(seed: number) {
   const galaxy = generateGalaxy(seed)
@@ -24,6 +25,14 @@ function readyGalaxy(seed: number) {
 }
 
 describe('红方军工体系', () => {
+  it('流派由第一张卡决定，之后保持自己的打法', () => {
+    expect(enemyArchetype(createRoster('guard'))).toBe('armor')
+    expect(enemyArchetype(createRoster('drone'))).toBe('swarm')
+    expect(enemyArchetype(createRoster('striker'))).toBe('firepower')
+    expect(enemyArchetype(createRoster('scout'))).toBe('speed')
+    expect(enemyArchetype(createRoster('jammer'))).toBe('control')
+  })
+
   it('预算按控制星球与战役进度结算，丢星会减少收入', () => {
     expect(enemyIncome(30, 5)).toBeGreaterThan(enemyIncome(10, 5))
     expect(enemyIncome(30, 5)).toBeGreaterThan(enemyIncome(30, 1))
@@ -52,6 +61,14 @@ describe('红方军工体系', () => {
     expect(
       enemy.roster.slots.some((slot) => slot.tier > 1) || enemy.items.length > 0,
     ).toBe(true)
+  })
+
+  it('红方在前几场就会把预算花到道具上', () => {
+    const { galaxy, enemy } = readyGalaxy(123456)
+    for (let battle = 1; battle <= 4; battle += 1) {
+      runEnemyTurn(enemy, galaxy, 123456, battle)
+    }
+    expect(enemy.items.length).toBeGreaterThan(0)
   })
 
   it('红方只用自己商店买到的机型，不会凭空出现别家兵种', () => {

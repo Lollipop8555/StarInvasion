@@ -7,6 +7,7 @@ import {
   MAX_SLOTS,
   mergeSlots,
   mergeTierOf,
+  moveToFront,
   ownedTypes,
   sellSlot,
 } from '../src/run/roster'
@@ -91,11 +92,21 @@ describe('机型卡与合并', () => {
     expect(roster.slots[0]?.tier).toBe(2)
   })
 
+  it('排到最前后，该卡成为编队第一张', () => {
+    const roster = createRoster()
+    addCard(roster, 'striker', 1, 40)
+    addCard(roster, 'lancer', 2, 90)
+
+    expect(moveToFront(roster, 1)).toBe(true)
+    expect(roster.slots[0]?.typeId).toBe('lancer')
+    expect(roster.slots[0]?.tier).toBe(2)
+    expect(moveToFront(roster, 0)).toBe(false)
+  })
+
   it('不同阶的同名实例不能手动合并', () => {
     const roster = createRoster()
     addCard(roster, 'striker', 1, 40)
     addCard(roster, 'striker', 2, 90)
-
     expect(mergeTierOf(roster, 0)).toBeNull()
     expect(mergeSlots(roster, 0)).toBeNull()
   })

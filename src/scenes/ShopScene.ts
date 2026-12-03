@@ -1,7 +1,7 @@
 import Phaser from 'phaser'
 import { WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
 import { t, toggleLang } from '../i18n'
-import { addCard, mergeSlots, sellSlot } from '../run/roster'
+import { addCard, mergeSlots, moveToFront, sellSlot } from '../run/roster'
 import type { ShopOffer } from '../run/shop'
 import { rerollPrice, rollStock } from '../run/shop'
 import { Rng } from '../sim/rng'
@@ -66,6 +66,7 @@ export class ShopScene extends Phaser.Scene {
       onBuy: (offer) => this.buy(offer),
       onSell: (index) => this.sell(index),
       onMerge: (index) => this.merge(index),
+      onMoveToFront: (index) => this.moveToFront(index),
       onReroll: () => this.reroll(),
       onContinue: () => this.showTab('galaxy'),
       onPickStarter: (typeId) => this.pickStarter(typeId),
@@ -227,6 +228,14 @@ export class ShopScene extends Phaser.Scene {
       return
     }
     this.panel?.toast(t().mergeDone(TIER_LABEL[tier] ?? 'IV'))
+    saveRun(run)
+    this.render()
+  }
+
+  private moveToFront(index: number): void {
+    const run = this.run
+    if (!run) return
+    if (!moveToFront(run.roster, index)) return
     saveRun(run)
     this.render()
   }
