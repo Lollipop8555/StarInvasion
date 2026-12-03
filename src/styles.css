@@ -2562,19 +2562,52 @@ body {
   height: 12px;
 }
 
-.codex-stats {
+.codex-tiers {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 14px;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
   color: var(--dim);
   font-family: var(--mono);
   font-size: 10px;
 }
 
-.codex-stat {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+.codex-tier-row {
+  display: grid;
+  grid-template-columns: 1.35fr repeat(4, 1fr);
+  gap: 4px;
+  align-items: center;
+}
+
+.codex-tier-row--head {
+  color: rgba(246, 242, 234, 0.45);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.codex-tier-cell {
+  text-align: right;
+}
+
+.codex-tier-cell.is-label {
+  text-align: left;
+  color: var(--dim);
+}
+
+.codex-tier-row--head .codex-tier-cell.is-label {
+  color: rgba(246, 242, 234, 0.45);
+}
+
+.codex-tier-cell.is-max {
+  color: var(--player);
+}
+
+.codex-tier-note {
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 1.5;
 }
 
 @media (max-width: 720px) {

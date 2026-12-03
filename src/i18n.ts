@@ -100,6 +100,11 @@ export interface Dict {
   codexCount: (items: number, ships: number) => string
   codexSpeed: string
   codexProd: string
+  codexHp: string
+  codexAtk: string
+  codexInterval: string
+  codexTier: string
+  codexTierNote: string
   resultMissionWon: string
   resultMissionLost: string
   resultSummary: (name: string, battles: number) => string
@@ -232,6 +237,11 @@ const DICT: Record<Lang, Dict> = {
     codexCount: (items: number, ships: number) => `${items} 件道具 · ${ships} 种星舰`,
     codexSpeed: '速度',
     codexProd: '产能',
+    codexHp: '生命',
+    codexAtk: '攻击',
+    codexInterval: '攻击间隔',
+    codexTier: '阶',
+    codexTierNote: '升阶只提升生命、攻击、速度与攻速；射程、射界与体型不变。',
     resultMissionWon: '星系任务完成',
     resultMissionLost: '星系任务失败',
     resultSummary: (name: string, battles: number) => `${name} · ${battles} 场`,
@@ -356,6 +366,11 @@ const DICT: Record<Lang, Dict> = {
     codexCount: (items: number, ships: number) => `${items} items · ${ships} ships`,
     codexSpeed: 'Speed',
     codexProd: 'Production',
+    codexHp: 'HP',
+    codexAtk: 'ATK',
+    codexInterval: 'Interval',
+    codexTier: 'Tier',
+    codexTierNote: 'Tiers only raise HP, ATK, speed and fire rate; range, firing arc and mass stay the same.',
     resultMissionWon: 'Galaxy Secured',
     resultMissionLost: 'Galaxy Lost',
     resultSummary: (name: string, battles: number) => `${name} · ${battles} battles`,

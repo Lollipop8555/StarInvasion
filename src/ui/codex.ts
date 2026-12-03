@@ -1,9 +1,10 @@
 import { ITEMS } from '../data/items'
 import type { ItemDef } from '../data/items'
 import { RATIO_STATS } from '../data/stats'
-import { UNITS, UNIT_ORDER } from '../data/units'
+import { UNITS, UNIT_ORDER, resolveUnitStats } from '../data/units'
 import type { UnitDef } from '../data/units'
 import { itemDesc, itemName, rarityLabel, statLabel, t, unitDesc, unitName, unitRole } from '../i18n'
+import { FP } from '../sim/math'
 import { UNIT_CSS } from '../view/palette'
 import { itemGlyph, statGlyph, unitGlyph } from './glyph'
 
@@ -164,32 +165,71 @@ export class CodexPanel {
     desc.className = 'codex-desc'
     desc.textContent = unitDesc(def)
 
-    const stats = document.createElement('div')
-    stats.className = 'codex-stats'
-    stats.append(
-      this.statRow(t().codexSpeed, String(Math.round(def.speed))),
-      this.statRow(t().statAtkCd, `${def.atkCd.toFixed(1)}s`),
-      this.statRow(t().statHp, t().perTier(Math.round(def.growth.hp * 100))),
-      this.statRow(t().statAtk, t().perTier(Math.round(def.growth.atk * 100))),
-    )
+    const note = document.createElement('p')
+    note.className = 'codex-tier-note'
+    note.textContent = t().codexTierNote
 
     const extra = document.createElement('div')
     extra.className = 'codex-effects'
     extra.append(this.plainChip(`${t().codexProd} ×${def.prodMul.toFixed(1)}`))
 
-    card.append(top, desc, stats, extra)
+    card.append(top, desc, this.tierTable(def), note, extra)
     return card
   }
 
-  private statRow(label: string, value: string): HTMLElement {
-    const row = document.createElement('div')
-    row.className = 'codex-stat'
-    const key = document.createElement('span')
-    key.textContent = label
-    const val = document.createElement('span')
-    val.textContent = value
-    row.append(key, val)
-    return row
+  /** 1~4 阶的实际面板：让玩家一眼看到升阶到底加了多少 */
+  private tierTable(def: UnitDef): HTMLElement {
+    const tiers = [1, 2, 3, 4]
+    const labels = ['I', 'II', 'III', 'IV']
+    const resolved = tiers.map((tier) => resolveUnitStats(def.id, tier))
+    const table = document.createElement('div')
+    table.className = 'codex-tiers'
+
+    const header = document.createElement('div')
+    header.className = 'codex-tier-row codex-tier-row--head'
+    header.append(this.tierCell(t().codexTier, 'is-label'))
+    labels.forEach((label) => header.append(this.tierCell(label)))
+    table.append(header)
+
+    const row = (label: string, values: string[]): void => {
+      const line = document.createElement('div')
+      line.className = 'codex-tier-row'
+      line.append(this.tierCell(label, 'is-label'))
+      values.forEach((value, index) => {
+        line.append(this.tierCell(value, index === values.length - 1 ? 'is-max' : ''))
+      })
+      table.append(line)
+    }
+
+    const formatAtk = (value: number): string => {
+      const rounded = Math.round(value * 10) / 10
+      return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+    }
+
+    row(
+      t().codexHp,
+      resolved.map((stats) => String(Math.round(stats.hp * FP))),
+    )
+    row(
+      t().codexAtk,
+      resolved.map((stats) => formatAtk(stats.atk * FP)),
+    )
+    row(
+      t().codexSpeed,
+      resolved.map((stats) => String(Math.round(stats.speed))),
+    )
+    row(
+      t().codexInterval,
+      resolved.map((stats) => `${stats.atkCd.toFixed(2)}s`),
+    )
+    return table
+  }
+
+  private tierCell(text: string, extra = ''): HTMLElement {
+    const cell = document.createElement('span')
+    cell.className = `codex-tier-cell${extra ? ` ${extra}` : ''}`
+    cell.textContent = text
+    return cell
   }
 
   private plainChip(text: string): HTMLElement {
