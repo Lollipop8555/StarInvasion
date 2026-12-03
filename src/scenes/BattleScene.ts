@@ -618,7 +618,7 @@ export class BattleScene extends Phaser.Scene {
       const a = byId.get(link.a)
       const b = byId.get(link.b)
       if (!a || !b) continue
-      g.lineStyle(1, 0x24304a, 0.65)
+      g.lineStyle(1, 0x6a82a8, 0.85)
       g.lineBetween(a.x, a.y, b.x, b.y)
     }
   }
