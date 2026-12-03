@@ -1,7 +1,8 @@
 import Phaser from 'phaser'
 import { WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
 import { galaxyStats } from '../game/galaxy'
-import { archiveRun } from '../game/records'
+import { archiveRun, listRecords } from '../game/records'
+import { hasStoredDifficulty, setDifficulty } from '../difficulty'
 import { toggleLang } from '../i18n'
 import { clearRun, hasLegacyRun, loadRun } from '../store'
 import { CodexPanel } from '../ui/codex'
@@ -85,6 +86,8 @@ export class StartScene extends Phaser.Scene {
       )
     }
 
+    this.adviseNewPlayer(Boolean(run))
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.guidePanel?.destroy()
       this.guidePanel = null
@@ -95,6 +98,20 @@ export class StartScene extends Phaser.Scene {
       this.panel?.destroy()
       this.panel = null
     })
+  }
+
+  /** 新玩家第一次进游戏：默认选中「轻松」，且不影响已经选过难度的老玩家 */
+  private adviseNewPlayer(hasRun: boolean): void {
+    if (hasRun || hasStoredDifficulty()) return
+    void listRecords()
+      .then((records) => {
+        if (records.length > 0 || hasStoredDifficulty()) return
+        setDifficulty('easy')
+        this.panel?.render()
+      })
+      .catch(() => {
+        /* 读不到战绩就保持当前默认 */
+      })
   }
 
   /** 新游戏：先把当前星系归档为“放弃”，再清空存档 */

@@ -60,6 +60,11 @@ export interface BattleOptions {
   battlefield?: boolean
 }
 
+/** 首战接触模式：不主动开战、也不派增援，只靠本地守军，让新手先熟悉操作 */
+const CONTACT_PROFILE: AiProfile = { batch: 1, reserve: 10 }
+/** 接触模式里红方不会把每个星都堆到满：给玩家留出可行的进攻窗口 */
+const CONTACT_GARRISON_CAP = 10
+
 /** 守军规模上限 = 来袭数量 × 该倍数（略高于 1，让防守方有一点优势） */
 /** 攻星伤害倍率：单舰 1 伤害 ≈ 产能 1/秒，不加成就永远打成平手 */
 const PLANET_DAMAGE_MULT = 2
@@ -124,6 +129,8 @@ export class Battle {
   private readonly aiTier: number
   /** AI 决策间隔：难度设置直接控制它的“反应速度” */
   private readonly aiInterval: number
+  /** 首战接触模式：不主动进攻玩家，只增援与占中立 */
+  private readonly contactMode: boolean
   /** 索敌网格尺寸：银河战场坐标会超过经典世界的 1600×900 */
   private readonly gridWidth: number
   private readonly gridHeight: number
@@ -155,7 +162,23 @@ export class Battle {
     this.gridHeight = Math.max(WORLD_HEIGHT, maxY + 300)
     this.cap = opts.level.cap
     this.aiTier = opts.level.tier ?? aiTierOf(Math.max(0, opts.level.level - 1), 0)
+    this.contactMode = opts.level.contact === true
     this.aiInterval = Math.max(0.3, opts.level.aiInterval ?? 1)
+    if (this.contactMode) {
+      // 首战：红方只在接触线上摆少量守军，让新手能靠一次成规模的进攻拿下星球
+      for (const planet of this.planets) {
+        if (planet.owner !== OWNER.enemy) continue
+        if (garrisonCount(planet) <= CONTACT_GARRISON_CAP) continue
+        planet.stacks = [
+          {
+            typeId: planet.activeType,
+            tier: 1,
+            count: CONTACT_GARRISON_CAP,
+            topHp: Math.round(resolveUnitStats(planet.activeType, 1).hp * FP),
+          },
+        ]
+      }
+    }
     this.aiEnabled = opts.ai !== false
     this.ships = Array.from({ length: MAX_SHIPS }, () => makeEmptyShip())
     const home =
@@ -421,10 +444,10 @@ export class Battle {
     if (this.recallCooldown > 0) this.recallCooldown -= dt
     if (this.aiTimer > 0) return
     // 每个决策间隔只做一个决策：增援 / 反打 / 一条进攻线
-    this.aiTimer = this.aiInterval
+    this.aiTimer = this.contactMode ? Math.max(2, this.aiInterval) : this.aiInterval
 
     const tier = this.aiTier
-    const profile = AI_PROFILES[tier] as AiProfile
+    const profile = this.contactMode ? CONTACT_PROFILE : (AI_PROFILES[tier] as AiProfile)
 
     // T3 会拆自己的线，把在途兵力收回受攻的星
     if (tier >= 3) this.tryRecallLane()
@@ -469,12 +492,16 @@ export class Battle {
         let kind: AiActionKind
         let threatened = false
         if (to.owner === OWNER.enemy) {
+          // 接触期不抢增援预算，只让本地生产守住
+          if (this.contactMode) continue
           threatened = this.isThreatened(to)
           if (!threatened) continue
           // 守军已经比较充裕时不再抢增援预算，把行动让给进攻/占领
           if (garrisonCount(to) >= profile.reserve + profile.batch * 3) continue
           kind = 'reinforce'
         } else if (to.owner === OWNER.player) {
+          // 接触期只守家，不主动进攻玩家
+          if (this.contactMode) continue
           kind = 'attack'
         } else {
           kind = 'capture'
@@ -700,14 +727,19 @@ export class Battle {
       // 资源星属于谁，谁就吃到产能加成；易主后立即失效
       const bonus = prodBonus[planet.owner] ?? 0
       const cap = this.garrisonCapOf(planet)
+      // 首战接触模式：红方不把每颗星都堆满，给新手留下能打下来的窗口
+      const limit =
+        this.contactMode && planet.owner === OWNER.enemy
+          ? Math.min(cap, CONTACT_GARRISON_CAP)
+          : cap
       let count = garrisonCount(planet)
-      if (count >= cap) {
+      if (count >= limit) {
         planet.prodAcc = 0
         continue
       }
       planet.prodAcc += planet.baseProd * def.prodMul * (1 + bonus) * dt
       const tier = this.tierFor(planet.owner, planet.activeType)
-      while (planet.prodAcc >= 1 && count < cap) {
+      while (planet.prodAcc >= 1 && count < limit) {
         planet.prodAcc -= 1
         addUnit(planet, planet.activeType, tier)
         count += 1

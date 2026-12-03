@@ -12,6 +12,8 @@ export interface LevelConfig {
   tier?: number
   /** AI 两次决策之间的最小间隔（秒）；不填按 1 秒 */
   aiInterval?: number
+  /** 首战接触模式：AI 不主动进攻玩家，守军规模也受限 */
+  contact?: boolean
 }
 
 export const LEVELS: readonly LevelConfig[] = [

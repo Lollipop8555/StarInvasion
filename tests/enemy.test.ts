@@ -108,4 +108,13 @@ describe('红方军工体系', () => {
     const stack = enemy.stacks.find((unit) => unit.typeId === 'striker')
     expect(stack?.tier).toBe(3)
   })
+
+  it('首战接触期：AI 不主动进攻玩家星球', () => {
+    const level = { ...LEVELS[0]!, level: 1, tier: 0, contact: true, aiInterval: 2 }
+    const battle = new Battle({ seed: 31, level, ai: true })
+    const before = battle.planets.filter((planet) => planet.owner === OWNER.player).length
+    for (let i = 0; i < 60 * 60; i += 1) battle.step(1 / 60)
+    const after = battle.planets.filter((planet) => planet.owner === OWNER.player).length
+    expect(after).toBe(before)
+  })
 })

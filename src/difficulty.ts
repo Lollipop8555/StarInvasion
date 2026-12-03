@@ -44,6 +44,23 @@ export function getDifficulty(): Difficulty {
   return current
 }
 
+/** 玩家是否亲手选过难度（用于首次进入时给新手默认轻松） */
+export function hasStoredDifficulty(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(KEY) !== null
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 首战接触模式：AI 只增援、只抢中立，不主动打玩家。
+ * 硬核模式不享受这个保护。
+ */
+export function contactAiEnabled(battleIndex: number): boolean {
+  return battleIndex === 0 && getDifficulty() !== 'hard'
+}
+
 export function setDifficulty(difficulty: Difficulty): void {
   current = difficulty
   try {

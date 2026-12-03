@@ -11,6 +11,7 @@ import type { ShopOffer } from './run/shop'
 import type { EnemyState } from './run/enemy'
 import { applyEnemyTypes, createEnemyState, enemyStarterFor } from './run/enemy'
 import { unitHp } from './sim/planet'
+import { Rng } from './sim/rng'
 import { OWNER } from './sim/types'
 import type { UnitTypeId } from './sim/types'
 import type { Roster } from './run/roster'
@@ -74,6 +75,9 @@ export function newRun(seed: number, starter: UnitTypeId): RunState {
   }
   const enemy = createEnemyState(enemyStarter)
   applyEnemyTypes(galaxy, enemy.roster)
+  // 开局补给：一件战斗向普通道具 + 100 积分，让第一场前的营地有真实选择
+  const gifts = ['warp-engine', 'plasma', 'gatling', 'heavy-frame'] as const
+  const gift = gifts[new Rng((normalized ^ 0x2545f491) >>> 0).int(0, gifts.length)] as string
   // 新局开始后旧版存档已无意义，可以清掉
   removeOldKey()
   return {
@@ -81,12 +85,12 @@ export function newRun(seed: number, starter: UnitTypeId): RunState {
     name: galaxy.name,
     battleIndex: 0,
     level: 1,
-    credits: 0,
+    credits: 100,
     roster: createRoster(starter),
-    items: [],
+    items: [{ id: gift, count: 1 }],
     rerolls: 0,
     shopLocks: [null, null, null, null],
-    levelStartCredits: 0,
+    levelStartCredits: 100,
     galaxy,
     battlefield: selectBattlefield(galaxy, 0),
     result: 'running',

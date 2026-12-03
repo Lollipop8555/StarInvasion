@@ -3,6 +3,7 @@ import { LEVELS } from '../src/data/levels'
 import {
   DIFFICULTIES,
   applyDifficulty,
+  contactAiEnabled,
   difficultyConfig,
   getDifficulty,
   setDifficulty,
@@ -40,5 +41,15 @@ describe('难度开关', () => {
     setDifficulty('hard')
     expect(getDifficulty()).toBe('hard')
     expect(difficultyConfig().interval).toBe(DIFFICULTIES.hard.interval)
+  })
+
+  it('首战接触模式只在非硬核难度生效', () => {
+    setDifficulty('normal')
+    expect(contactAiEnabled(0)).toBe(true)
+    expect(contactAiEnabled(1)).toBe(false)
+    setDifficulty('easy')
+    expect(contactAiEnabled(0)).toBe(true)
+    setDifficulty('hard')
+    expect(contactAiEnabled(0)).toBe(false)
   })
 })
