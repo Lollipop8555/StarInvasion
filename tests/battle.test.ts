@@ -74,6 +74,40 @@ describe('Battle 生命周期', () => {
     expect(garrisonCount(home)).toBeLessThanOrEqual(home.garrisonCap)
   })
 
+  it('开局清点会裁掉超过上限的驻军，并按含道具的上限裁剪', () => {
+    const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
+    battle.setLoadout(accumulate([{ id: 'garrison-depot', count: 2 }]))
+    const home = battle.planets[battle.homePlanetId]!
+    home.stacks = [
+      { typeId: 'striker', tier: 1, count: 80, topHp: unitHp('striker', 1) },
+      { typeId: 'guard', tier: 1, count: 90, topHp: unitHp('guard', 1) },
+    ]
+    const cap = battle.garrisonCapOf(home)
+    expect(garrisonCount(home)).toBeGreaterThan(cap)
+
+    battle.clampStartingGarrisons()
+
+    expect(garrisonCount(home)).toBe(cap)
+    // 裁剪后正好在上限，后续不再继续生产
+    for (let i = 0; i < 300; i++) battle.step(1 / 60)
+    expect(garrisonCount(home)).toBe(cap)
+  })
+
+  it('开局清点对敌方和中性星同样生效', () => {
+    const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
+    for (const planet of battle.planets) {
+      planet.stacks = [
+        { typeId: planet.activeType, tier: 1, count: 200, topHp: unitHp(planet.activeType, 1) },
+      ]
+    }
+
+    battle.clampStartingGarrisons()
+
+    for (const planet of battle.planets) {
+      expect(garrisonCount(planet)).toBe(battle.garrisonCapOf(planet))
+    }
+  })
+
   it('按星球指定的卡阶生产，而不是编队最高阶', () => {
     const battle = new Battle({ seed: 5, level: LEVELS[0]!, ai: false })
     const home = battle.planets[battle.homePlanetId]!

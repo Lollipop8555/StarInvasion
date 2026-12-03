@@ -32,6 +32,21 @@ export function addUnit(planet: Planet, typeId: UnitTypeId, tier: number, count 
   planet.stacks.push({ typeId, tier, count, topHp: unitHp(typeId, tier) })
 }
 
+/** 把驻军压到上限以内，从栈尾开始移除多余单位；返回移除数量 */
+export function trimGarrison(planet: Planet, cap: number): number {
+  let overflow = garrisonCount(planet) - cap
+  if (overflow <= 0) return 0
+  const removed = overflow
+  while (overflow > 0 && planet.stacks.length > 0) {
+    const stack = planet.stacks[planet.stacks.length - 1] as (typeof planet.stacks)[number]
+    const cut = Math.min(overflow, stack.count)
+    stack.count -= cut
+    overflow -= cut
+    if (stack.count <= 0) planet.stacks.pop()
+  }
+  return removed
+}
+
 /** 最低血量的栈（最快能清掉的那一栈） */
 function frontStack(planet: Planet) {
   let best = null as (typeof planet.stacks)[number] | null

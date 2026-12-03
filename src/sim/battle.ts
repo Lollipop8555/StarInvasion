@@ -9,7 +9,7 @@ import type { AiAction, AiActionInput, AiActionKind } from './aiPlan'
 import { armorMultiplier, damageOf, targetScore } from './combat'
 import { createLane, interceptionBand, laneWidth } from './lane'
 import { FP, clamp, distance, distToSegment } from './math'
-import { addUnit, damagePlanet, garrisonCount, takeUnits } from './planet'
+import { addUnit, damagePlanet, garrisonCount, takeUnits, trimGarrison } from './planet'
 import { Rng } from './rng'
 import { buildPhaseGraph } from './phase'
 import { angleDiff, approach, rotateTowards, withinArc } from './inertia'
@@ -430,6 +430,15 @@ export class Battle {
     if (planet.owner === OWNER.player) return planet.garrisonCap + this.mods.garrisonCap
     if (planet.owner === OWNER.enemy) return planet.garrisonCap + this.enemyMods.garrisonCap
     return planet.garrisonCap
+  }
+
+  /**
+   * 开局清点：上一局返航/占领堆积的驻军可能超过上限，
+   * 开战时一次性裁掉多余部队，让每局都从上限以内的兵力起步。
+   * 只在战斗开始时调用；战斗中落地的返航舰船仍照常回补。
+   */
+  clampStartingGarrisons(): void {
+    for (const planet of this.planets) trimGarrison(planet, this.garrisonCapOf(planet))
   }
 
   /** 玩家某机型的当前阶数；红方按自己编队的阶数，默认 1 阶 */

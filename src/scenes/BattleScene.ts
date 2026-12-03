@@ -260,6 +260,8 @@ export class BattleScene extends Phaser.Scene {
         enemyTiers(run.enemy.roster),
       )
     }
+    // 构筑（含驻军上限道具）应用完再清点，避免把道具提供的上限一并裁掉
+    this.battle.clampStartingGarrisons()
 
     if (!this.galaxyMode) {
       const home = this.battle.planets[this.battle.homePlanetId]

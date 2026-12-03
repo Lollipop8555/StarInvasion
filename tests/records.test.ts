@@ -66,8 +66,8 @@ describe('战绩', () => {
     expect(uniqueGalaxyName('AB', [])).toBe('AB')
   })
 
-  it('未开战时显示「未开战」而不是「第 0 场」', () => {
+  it('未开战时显示「未开战」而不是「第 0 局」', () => {
     expect(battleLabel(0)).toBe('未开战')
-    expect(battleLabel(2)).toBe('第 2 场')
+    expect(battleLabel(2)).toBe('第 2 局')
   })
 })
