@@ -2,9 +2,7 @@ import Phaser from 'phaser'
 import type { Battle } from '../sim/battle'
 import { COLORS, ownerColor } from './palette'
 
-const SEGMENTS = 48
-
-/** 战场：一圈虚线，只表示部署范围（交战已是全局视野） */
+/** 战场：一圈柔和光晕，只表示部署范围（交战已是全局视野） */
 export class ZoneRenderer {
   private readonly gfx: Phaser.GameObjects.Graphics
 
@@ -21,14 +19,13 @@ export class ZoneRenderer {
       const planet = battle.planets[zone.planetId]
       const color = planet ? ownerColor(planet.owner) : COLORS.grid
 
-      // 外圈：虚线
-      g.lineStyle(1.5, color, active ? 0.16 : 0.07)
-      const step = (Math.PI * 2) / SEGMENTS
-      for (let i = 0; i < SEGMENTS; i += 2) {
-        g.beginPath()
-        g.arc(zone.x, zone.y, zone.r, i * step, (i + 1) * step)
-        g.strokePath()
-      }
+      // 柔和的一圈光晕 + 圆环，不用虚线（虚线太像工程图）
+      // 只有正在使用的星球才画范围，安静时完全不占画面
+      if (!active) continue
+      g.fillStyle(color, 0.028)
+      g.fillCircle(zone.x, zone.y, zone.r)
+      g.lineStyle(3, color, 0.12)
+      g.strokeCircle(zone.x, zone.y, zone.r)
     }
   }
 }

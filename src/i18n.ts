@@ -131,7 +131,6 @@ export interface Dict {
   startRestartBody: string
   startConfirm: string
   startCancel: string
-  startFoot: string
   abandon: string
   abandonTitle: string
   abandonBody: string
@@ -268,7 +267,6 @@ const DICT: Record<Lang, Dict> = {
     startRestartBody: '当前星系会归档到战绩，并开始新的星系任务',
     startConfirm: '重新开始',
     startCancel: '取消',
-    startFoot: '拖动星球连线出兵 · 滚轮缩放视角',
     abandon: '放弃战斗',
     abandonTitle: '放弃这场战斗？',
     abandonBody: '本场战果不会结算，进度停在上一场结束时的营地。',
@@ -398,7 +396,6 @@ const DICT: Record<Lang, Dict> = {
     startRestartBody: 'This galaxy will be archived to Records, then a new run starts',
     startConfirm: 'Start Over',
     startCancel: 'Cancel',
-    startFoot: 'Drag between planets to deploy · Scroll to zoom',
     abandon: 'Give up',
     abandonTitle: 'Abandon this battle?',
     abandonBody: 'This battle will not be scored. Your run stays at the last camp.',

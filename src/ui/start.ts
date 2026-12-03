@@ -47,7 +47,6 @@ export class StartPanel {
   private readonly difficultyEl: HTMLDivElement
   private readonly difficultyLabelEl: HTMLSpanElement
   private readonly difficultyBtns = new Map<Difficulty, HTMLButtonElement>()
-  private readonly footEl: HTMLDivElement
   private readonly primaryBtn: HTMLButtonElement
   private readonly primaryLabel: HTMLSpanElement
   private readonly primaryMeta: HTMLSpanElement
@@ -210,10 +209,7 @@ export class StartPanel {
 
     body.append(brand, this.titleEl, this.chipsEl, this.subEl, this.difficultyEl, actions, this.legacyEl)
 
-    this.footEl = document.createElement('div')
-    this.footEl.className = 'start-foot'
-
-    this.root.append(this.soundBtn, this.langBtn, body, this.footEl)
+    this.root.append(this.soundBtn, this.langBtn, body)
 
     // 新游戏确认
     this.confirmEl = document.createElement('div')
@@ -265,7 +261,6 @@ export class StartPanel {
     this.kickerEl.textContent = dict.startKicker
     this.titleEl.textContent = dict.startTitle
     this.subEl.textContent = dict.startSubtitle
-    this.footEl.textContent = dict.startFoot
 
     const difficulty = getDifficulty()
     const difficultyLabels: Record<Difficulty, string> = {

@@ -3,7 +3,7 @@ import { WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
 import type { GalaxyRecord } from '../game/records'
 import { ResultPanel } from '../ui/result'
 import { COLORS } from '../view/palette'
-import { drawStars, makeStars } from '../view/starfield'
+import { drawDust, drawStars, makeDust, makeStars } from '../view/starfield'
 import type { Star } from '../view/starfield'
 
 /** 任务结算：星系全同色后展示战绩与星图 */
@@ -22,6 +22,10 @@ export class ResultScene extends Phaser.Scene {
     this.cameras.main.setZoom(renderScale())
     this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
     this.stars = makeStars(150, WORLD_WIDTH, WORLD_HEIGHT)
+    drawDust(
+      this.add.graphics().setDepth(-2),
+      makeDust(2600, 1600, 1, WORLD_WIDTH / 2 - 1300, WORLD_HEIGHT / 2 - 800),
+    )
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
 

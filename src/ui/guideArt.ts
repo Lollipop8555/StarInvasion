@@ -34,9 +34,8 @@ const arrow = (x1: number, x2: number, y: number, color: string): string => {
 }
 
 const lane = (x1: number, x2: number, y: number, color: string): string => `
-  <line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${color}" stroke-width="14" stroke-linecap="round" opacity="0.1" />
-  <line x1="${x1}" y1="${y - 8}" x2="${x2}" y2="${y - 8}" stroke="${color}" stroke-width="1.5" opacity="0.55" />
-  <line x1="${x1}" y1="${y + 8}" x2="${x2}" y2="${y + 8}" stroke="${color}" stroke-width="1.5" opacity="0.55" />`
+  <line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${color}" stroke-width="18" stroke-linecap="round" opacity="0.09" />
+  <line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${color}" stroke-width="5" stroke-linecap="round" opacity="0.55" />`
 
 const badge = (x: number, y: number, text: string): string => `
   <circle cx="${x}" cy="${y}" r="9" fill="rgba(255,255,255,.08)" stroke="${LINE}" />

@@ -5,12 +5,10 @@ import type { Owner } from '../sim/types'
 import { ownerColor } from './palette'
 
 /**
- * 管线 = 双向走廊。
- * 因为两个方向都可能通行，不再画任何带方向的光流；
- * 只画两条走廊边线，让人看清"舰船被限制在这条带子里"。
- *
- * 靠近星球时只让透明度渐隐，走廊宽度保持不变，
- * 避免小星球盖不住走廊、在星球旁边露出一截生硬的线头。
+ * 管线 = 双向走廊，画成一条地铁线：
+ * - 整条走廊铺一层很淡的色带，交代"船被限制在这条带子里"；
+ * - 中间压一条粗的圆头彩线，这是画面里最像 Mini Metro 的元素；
+ * - 靠近星球时整条线一起淡出，避免线头露在星球外面。
  */
 export class LaneRenderer {
   private readonly gfx: Phaser.GameObjects.Graphics
@@ -34,9 +32,6 @@ export class LaneRenderer {
       const len = Math.hypot(dx, dy) || 1
       const dirX = dx / len
       const dirY = dy / len
-      const px = -dirY
-      const py = dirX
-
       // 走廊颜色跟随输送方：我方淡蓝、敌方淡粉
       const owner: Owner =
         lane.ownerAB === OWNER.player || lane.ownerBA === OWNER.player
@@ -46,6 +41,9 @@ export class LaneRenderer {
             : OWNER.neutral
       const color = ownerColor(owner)
 
+      // 粗线宽度跟着走廊宽度走：批次越大，线越粗，越像一条正式的线路
+      const routeWidth = Math.max(9, Math.min(26, lane.width * 0.32))
+
       const fadeA = Math.max(55, a.r * 2.2)
       const fadeB = Math.max(55, b.r * 2.2)
       const aSolid = a.r + fadeA
@@ -54,16 +52,16 @@ export class LaneRenderer {
       const bEnd = len - b.r
 
       if (aSolid < bSolid) {
-        this.drawFade(g, a, dirX, dirY, px, py, lane.width, color, aEnd, aSolid, (d) =>
+        this.drawFade(g, a, dirX, dirY, lane.width, routeWidth, color, aEnd, aSolid, (d) =>
           (d - aEnd) / fadeA,
         )
-        this.drawSolid(g, a, dirX, dirY, px, py, lane.width, color, aSolid, bSolid)
-        this.drawFade(g, a, dirX, dirY, px, py, lane.width, color, bSolid, bEnd, (d) =>
+        this.drawSolid(g, a, dirX, dirY, lane.width, routeWidth, color, aSolid, bSolid)
+        this.drawFade(g, a, dirX, dirY, lane.width, routeWidth, color, bSolid, bEnd, (d) =>
           (bEnd - d) / fadeB,
         )
       } else {
         // 两颗星太近：整段都做渐变
-        this.drawFade(g, a, dirX, dirY, px, py, lane.width, color, aEnd, bEnd, (d) =>
+        this.drawFade(g, a, dirX, dirY, lane.width, routeWidth, color, aEnd, bEnd, (d) =>
           Math.min((d - aEnd) / fadeA, (bEnd - d) / fadeB),
         )
       }
@@ -76,25 +74,22 @@ export class LaneRenderer {
     a: { x: number; y: number },
     dirX: number,
     dirY: number,
-    px: number,
-    py: number,
     width: number,
+    routeWidth: number,
     color: number,
     from: number,
     to: number,
   ): void {
-    const half = width / 2
     const x0 = a.x + dirX * from
     const y0 = a.y + dirY * from
     const x1 = a.x + dirX * to
     const y1 = a.y + dirY * to
 
-    g.lineStyle(width, color, 0.08)
+    g.lineStyle(width, color, 0.045)
     g.lineBetween(x0, y0, x1, y1)
 
-    g.lineStyle(1.5, color, 0.55)
-    g.lineBetween(x0 + px * half, y0 + py * half, x1 + px * half, y1 + py * half)
-    g.lineBetween(x0 - px * half, y0 - py * half, x1 - px * half, y1 - py * half)
+    g.lineStyle(routeWidth, color, 0.78)
+    g.lineBetween(x0, y0, x1, y1)
   }
 
   /** 靠近星球的一段：宽度不变，只让透明度渐变到 0 */
@@ -103,9 +98,8 @@ export class LaneRenderer {
     a: { x: number; y: number },
     dirX: number,
     dirY: number,
-    px: number,
-    py: number,
     width: number,
+    routeWidth: number,
     color: number,
     from: number,
     to: number,
@@ -114,7 +108,6 @@ export class LaneRenderer {
     const step = 8
     const start = Math.min(from, to)
     const end = Math.max(from, to)
-    const half = width / 2
     let d = Math.max(0, start)
 
     while (d < end) {
@@ -126,12 +119,11 @@ export class LaneRenderer {
         const x1 = a.x + dirX * (d1 + 0.6)
         const y1 = a.y + dirY * (d1 + 0.6)
 
-        g.lineStyle(width, color, 0.08 * alpha)
+        g.lineStyle(width, color, 0.045 * alpha)
         g.lineBetween(x0, y0, x1, y1)
 
-        g.lineStyle(1.5, color, 0.55 * alpha)
-        g.lineBetween(x0 + px * half, y0 + py * half, x1 + px * half, y1 + py * half)
-        g.lineBetween(x0 - px * half, y0 - py * half, x1 - px * half, y1 - py * half)
+        g.lineStyle(routeWidth, color, 0.78 * alpha)
+        g.lineBetween(x0, y0, x1, y1)
       }
       d = d1
     }

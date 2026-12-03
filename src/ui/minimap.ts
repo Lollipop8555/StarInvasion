@@ -114,36 +114,16 @@ export class Minimap {
     const px = (x: number): number => (x - this.bounds.x) * sx
     const py = (y: number): number => (y - this.bounds.y) * sy
 
-    ctx.fillStyle = '#000000'
-    ctx.fillRect(0, 0, WIDTH, HEIGHT)
-
-    // 网格
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
-    ctx.lineWidth = 1
-    for (let i = 1; i < 4; i++) {
-      const x = (WIDTH / 4) * i
-      ctx.beginPath()
-      ctx.moveTo(x, 0)
-      ctx.lineTo(x, HEIGHT)
-      ctx.stroke()
-    }
-    for (let i = 1; i < 3; i++) {
-      const y = (HEIGHT / 3) * i
-      ctx.beginPath()
-      ctx.moveTo(0, y)
-      ctx.lineTo(WIDTH, y)
-      ctx.stroke()
-    }
-
-    // 管线
+    // 管线：小地图也按地铁线路来画，粗一点才看得见
+    ctx.lineCap = 'round'
     for (const lane of battle.lanes) {
       if (!lane.alive) continue
       const from = battle.planets[lane.a]
       const to = battle.planets[lane.b]
       if (!from || !to) continue
       const owner = lane.ownerAB ?? lane.ownerBA ?? 0
-      ctx.strokeStyle = owner === 0 ? 'rgba(155, 216, 242, 0.5)' : 'rgba(247, 168, 184, 0.5)'
-      ctx.lineWidth = 1
+      ctx.strokeStyle = owner === 0 ? 'rgba(155, 216, 242, 0.62)' : 'rgba(247, 168, 184, 0.62)'
+      ctx.lineWidth = 2.6
       ctx.beginPath()
       ctx.moveTo(px(from.x), py(from.y))
       ctx.lineTo(px(to.x), py(to.y))
@@ -159,14 +139,14 @@ export class Minimap {
 
       ctx.fillStyle = hex
       ctx.beginPath()
-      ctx.arc(x, y, planet.gold ? 3.6 : 2.8, 0, Math.PI * 2)
+      ctx.arc(x, y, planet.gold ? 4.4 : 3.4, 0, Math.PI * 2)
       ctx.fill()
 
       if (planet.resource) {
         ctx.strokeStyle = RESOURCES[planet.resource].css
-        ctx.lineWidth = 1
+        ctx.lineWidth = 1.8
         ctx.beginPath()
-        ctx.arc(x, y, planet.gold ? 5.2 : 4.4, 0, Math.PI * 2)
+        ctx.arc(x, y, planet.gold ? 6 : 5, 0, Math.PI * 2)
         ctx.stroke()
       }
 
@@ -174,7 +154,7 @@ export class Minimap {
         ctx.strokeStyle = hex
         ctx.globalAlpha = 0.45
         ctx.beginPath()
-        ctx.arc(x, y, 5, 0, Math.PI * 2)
+        ctx.arc(x, y, 5.6, 0, Math.PI * 2)
         ctx.stroke()
         ctx.globalAlpha = 1
       }
@@ -182,18 +162,17 @@ export class Minimap {
 
     // 相机视野
     if (view) {
-      ctx.strokeStyle = 'rgba(246, 242, 234, 0.35)'
-      ctx.lineWidth = 1
+      ctx.strokeStyle = 'rgba(246, 242, 234, 0.32)'
+      ctx.lineWidth = 1.2
+      ctx.setLineDash([4, 3])
       ctx.strokeRect(
         px(view.x),
         py(view.y),
         Math.max(4, view.w * sx),
         Math.max(4, view.h * sy),
       )
+      ctx.setLineDash([])
     }
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
-    ctx.strokeRect(0.5, 0.5, WIDTH - 1, HEIGHT - 1)
 
     const owned = battle.planets.filter((planet) => planet.owner === 0).length
     this.coordEl.textContent = `${owned}/${battle.planets.length}`

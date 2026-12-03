@@ -55,10 +55,10 @@ export function hasStoredDifficulty(): boolean {
 
 /**
  * 首战接触模式：AI 只增援、只抢中立，不主动打玩家。
- * 硬核模式不享受这个保护。
+ * 只作为“轻松”的新手保护；标准/硬核从第一场起就是正常 AI。
  */
 export function contactAiEnabled(battleIndex: number): boolean {
-  return battleIndex === 0 && getDifficulty() !== 'hard'
+  return battleIndex === 0 && getDifficulty() === 'easy'
 }
 
 export function setDifficulty(difficulty: Difficulty): void {

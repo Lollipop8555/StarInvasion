@@ -43,9 +43,9 @@ describe('难度开关', () => {
     expect(difficultyConfig().interval).toBe(DIFFICULTIES.hard.interval)
   })
 
-  it('首战接触模式只在非硬核难度生效', () => {
+  it('首战接触模式只在轻松难度生效', () => {
     setDifficulty('normal')
-    expect(contactAiEnabled(0)).toBe(true)
+    expect(contactAiEnabled(0)).toBe(false)
     expect(contactAiEnabled(1)).toBe(false)
     setDifficulty('easy')
     expect(contactAiEnabled(0)).toBe(true)

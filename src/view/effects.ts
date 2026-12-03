@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import { COLORS } from './palette'
 import { TEX } from './textures'
 
 const BURST_COUNT = 20
@@ -34,13 +35,13 @@ export class Effects {
     for (let i = 0; i < BURST_COUNT; i++) {
       this.bursts.push(
         scene.add
-          .star(0, 0, 8, 4, 13, 0xffb347, 1)
-          .setStrokeStyle(2, 0xfff3c4, 0.9)
+          .star(0, 0, 8, 4, 13, COLORS.gold, 1)
+          .setStrokeStyle(2, COLORS.text, 0.9)
           .setDepth(4)
           .setVisible(false),
       )
       this.flashes.push(
-        scene.add.circle(0, 0, 3, 0xfff3c4, 0.95).setDepth(4).setVisible(false),
+        scene.add.circle(0, 0, 3, COLORS.text, 0.95).setDepth(4).setVisible(false),
       )
     }
   }

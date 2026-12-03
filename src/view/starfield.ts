@@ -10,8 +10,8 @@ export interface Star {
   color: number
 }
 
-/** 马卡龙色的星点：暖白 + 淡蓝 / 淡粉 / 奶油 */
-const STAR_COLORS = [0xf6f2ea, 0xbfe3f2, 0xf7c9d4, 0xf4e2a6]
+/** 夜色星点：以暖白为主，少量极淡的蓝，保持黑底干净 */
+const STAR_COLORS = [0xf6f2ea, 0xf6f2ea, 0xbfe3f2, 0xd6d2c8]
 
 export function makeStars(count: number, width: number, height: number): Star[] {
   const stars: Star[] = []
@@ -28,6 +28,42 @@ export function makeStars(count: number, width: number, height: number): Star[] 
     })
   }
   return stars
+}
+
+/** 远景微星：数量按面积铺，作为一层很淡的底噪，不闪。size 用来补偿战场缩放 */
+export function makeDust(
+  width: number,
+  height: number,
+  size = 1,
+  originX = 0,
+  originY = 0,
+): Star[] {
+  const count = Math.round((width * height) / 8000)
+  const dust: Star[] = []
+  for (let i = 0; i < count; i++) {
+    dust.push({
+      x: originX + Math.random() * width,
+      y: originY + Math.random() * height,
+      r: (0.4 + Math.random() * 0.6) * size,
+      alpha: 0.08 + Math.random() * 0.16,
+      speed: 0,
+      phase: 0,
+      color: STAR_COLORS[Math.floor(Math.random() * STAR_COLORS.length)] as number,
+    })
+  }
+  return dust
+}
+
+/** 远景微星只画一次，之后跟着相机走，不参与每帧重绘 */
+export function drawDust(
+  g: Phaser.GameObjects.Graphics,
+  stars: readonly Star[],
+): void {
+  g.clear()
+  for (const star of stars) {
+    g.fillStyle(star.color, star.alpha)
+    g.fillCircle(star.x, star.y, star.r)
+  }
 }
 
 /** 每帧重绘，用正弦做出闪烁 */

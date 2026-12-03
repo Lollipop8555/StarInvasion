@@ -4,7 +4,7 @@ import type { UnitTypeId } from '../sim/types'
 import { UNIT_CSS } from '../view/palette'
 import { setGlyph, unitGlyph } from './glyph'
 
-const RADIUS = 100
+const RADIUS = 84
 /** 编队上限 6 个槽位，轮盘不再按全部机型建节点 */
 const MAX_SLOTS = 6
 
@@ -103,6 +103,9 @@ export class UnitWheel {
 
     const list = owned.slice(0, MAX_SLOTS)
     const count = list.length
+    // 只有一种机型时不需要环形菜单：收起底座，把唯一的按钮放在星球上方
+    this.plate.style.display = count > 1 ? 'block' : 'none'
+    const radius = count > 1 ? RADIUS : 62
     for (let index = 0; index < MAX_SLOTS; index++) {
       const slot = this.slots[index]
       if (!slot) continue
@@ -122,8 +125,8 @@ export class UnitWheel {
 
       // 只按当前拥有的数量均分角度：3 个就 120°，6 个就 60°
       const angle = -Math.PI / 2 + (index / Math.max(1, count)) * Math.PI * 2
-      slot.node.style.left = `${cx + Math.cos(angle) * RADIUS}px`
-      slot.node.style.top = `${cy + Math.sin(angle) * RADIUS}px`
+      slot.node.style.left = `${cx + Math.cos(angle) * radius}px`
+      slot.node.style.top = `${cy + Math.sin(angle) * radius}px`
       slot.node.classList.toggle(
         'wheel-btn--active',
         item.typeId === current.typeId && item.tier === current.tier,

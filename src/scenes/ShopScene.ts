@@ -11,7 +11,7 @@ import type { RunState } from '../store'
 import { GalaxyMap } from '../ui/galaxyMap'
 import { ShopPanel, TIER_LABEL } from '../ui/shop'
 import { COLORS } from '../view/palette'
-import { drawStars, makeStars } from '../view/starfield'
+import { drawDust, drawStars, makeDust, makeStars } from '../view/starfield'
 import type { Star } from '../view/starfield'
 
 const EMPTY_RUN: RunState = {
@@ -53,6 +53,10 @@ export class ShopScene extends Phaser.Scene {
     this.cameras.main.setZoom(renderScale())
     this.cameras.main.centerOn(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
     this.stars = makeStars(150, WORLD_WIDTH, WORLD_HEIGHT)
+    drawDust(
+      this.add.graphics().setDepth(-2),
+      makeDust(2600, 1600, 1, WORLD_WIDTH / 2 - 1300, WORLD_HEIGHT / 2 - 800),
+    )
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
 

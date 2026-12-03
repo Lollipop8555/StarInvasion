@@ -150,19 +150,22 @@ export class PlanetRenderer {
       // 轨道/星环的后半段先画，随后被星球本体挡住
       this.drawDecor(g, planet, time, 'back')
 
+      // 站点本体：实心马卡龙圆 + 同色系深一档的粗描边，像一颗棋子
       if (claimed) {
         g.fillStyle(color, 1)
         g.fillCircle(planet.x, planet.y, planet.r)
+        g.lineStyle(Math.max(2, planet.r * 0.075), shade(color, 0.55), 0.95)
+        g.strokeCircle(planet.x, planet.y, planet.r)
       } else {
-        g.fillStyle(color, 0.06)
+        g.fillStyle(color, 0.16)
         g.fillCircle(planet.x, planet.y, planet.r)
-        g.lineStyle(2, color, 0.45)
+        g.lineStyle(Math.max(2.5, planet.r * 0.085), color, 0.55)
         g.strokeCircle(planet.x, planet.y, planet.r)
       }
 
       // 前半段画在本体之上
       this.drawDecor(g, planet, time, 'front')
-      this.syncIcons(planet, color)
+      this.syncIcons(planet, color, claimed)
       if (planet.resource) this.drawResourceRing(g, planet)
       this.drawLabel(planet, color, claimed, fontSize)
       this.drawResourceLabel(planet, resourceFont)
@@ -252,7 +255,7 @@ export class PlanetRenderer {
   }
 
   /** 星球内部：中间大图标 = 当前生产兵种；周围小图标 = 其他已有兵种 */
-  private syncIcons(planet: Planet, color: number): void {
+  private syncIcons(planet: Planet, color: number, claimed: boolean): void {
     const central = this.icons[planet.id]
     if (!central) return
 
@@ -263,7 +266,7 @@ export class PlanetRenderer {
       if (!others.includes(stack.typeId)) others.push(stack.typeId)
     }
 
-    const tint = shade(color, 0.52)
+    const tint = shade(color, claimed ? 0.5 : 0.72)
     const texture = UNIT_TEX[planet.activeType]
     if (central.texture.key !== texture) central.setTexture(texture)
     const centralSize = planet.r * (others.length > 0 ? 1.0 : 1.5)
@@ -271,7 +274,7 @@ export class PlanetRenderer {
     central.setPosition(planet.x, planet.y)
     central.setDisplaySize(centralSize, centralSize)
     central.setTint(tint)
-    central.setAlpha(0.85)
+    central.setAlpha(claimed ? 0.9 : 0.65)
 
     const small = this.stackIcons[planet.id] ?? []
     for (let i = 0; i < small.length; i++) {
@@ -315,8 +318,8 @@ export class PlanetRenderer {
   private drawResourceRing(g: Phaser.GameObjects.Graphics, planet: Planet): void {
     if (!planet.resource) return
     const def = RESOURCES[planet.resource]
-    g.lineStyle(1.5, def.color, 0.75)
-    g.strokeCircle(planet.x, planet.y, planet.r + 16)
+    g.lineStyle(3, def.color, 0.5)
+    g.strokeCircle(planet.x, planet.y, planet.r + 11)
   }
 
   /** 资源星名称与增益：挂在驻军数字下方 */

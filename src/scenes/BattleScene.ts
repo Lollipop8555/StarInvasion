@@ -24,10 +24,10 @@ import type { Planet } from '../sim/types'
 import { OWNER } from '../sim/types'
 import { clearRun, loadRun, newRun, saveRun } from '../store'
 import type { RunState } from '../store'
-import { COLORS } from '../view/palette'
+import { COLORS, CSS, ownerColor, shade } from '../view/palette'
 import { Effects } from '../view/effects'
 import { fitZoomFor, pickDragTarget, pickPlanetAt } from '../view/framing'
-import { drawStars, makeStars } from '../view/starfield'
+import { drawDust, drawStars, makeDust, makeStars } from '../view/starfield'
 import type { Star } from '../view/starfield'
 import { LaneRenderer } from '../view/LaneRenderer'
 import { PlanetRenderer } from '../view/PlanetRenderer'
@@ -233,6 +233,16 @@ export class BattleScene extends Phaser.Scene {
       this.minZoom = Math.min(MIN_ZOOM, this.fitZoom())
     }
     this.refreshCameraBounds()
+    // 底层远景微星：只画一次，铺满整个世界，让黑底不至于空得发死
+    const dustGfx = this.add.graphics().setDepth(-2)
+    drawDust(
+      dustGfx,
+      makeDust(
+        planets ? GALAXY_WIDTH : WORLD_WIDTH,
+        planets ? GALAXY_HEIGHT : WORLD_HEIGHT,
+        planets ? 3 : 2,
+      ),
+    )
     this.starGfx = this.add.graphics().setDepth(-1)
     drawStars(this.starGfx, this.stars, 0)
 
@@ -278,8 +288,8 @@ export class BattleScene extends Phaser.Scene {
       .text(0, 0, '', {
         fontFamily: 'system-ui, -apple-system, "PingFang SC", sans-serif',
         fontSize: '14px',
-        color: '#FF8A9A',
-        stroke: '#070B14',
+        color: CSS.enemy,
+        stroke: CSS.bg,
         strokeThickness: 3,
         align: 'center',
       })
@@ -632,12 +642,36 @@ export class BattleScene extends Phaser.Scene {
     const g = this.phaseGfx
     g.clear()
     const byId = new Map(this.battle.planets.map((planet) => [planet.id, planet]))
+    // 可修建的航道：同阵营连成同色线路，异阵营用淡奶油色，像地铁图里的浅色支线
+    // 线头是圆的，并且在星球外留一小段空隙，不贴着星球画
     for (const link of this.battle.phaseGraph.links) {
       const a = byId.get(link.a)
       const b = byId.get(link.b)
       if (!a || !b) continue
-      g.lineStyle(1, 0x6a82a8, 0.85)
-      g.lineBetween(a.x, a.y, b.x, b.y)
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const len = Math.hypot(dx, dy) || 1
+      const ux = dx / len
+      const uy = dy / len
+      const from = a.r + 10
+      const to = b.r + 10
+      if (len <= from + to + 6) continue
+
+      const sameOwner = a.owner === b.owner && a.owner !== OWNER.neutral
+      const width = sameOwner ? 4 : 3.5
+      // 不透明：线帽和线身用同一块实色，端头就不会叠出两个亮点
+      const color = sameOwner ? shade(ownerColor(a.owner), 0.42) : 0x232329
+
+      g.lineStyle(width, color, 1)
+      const x0 = a.x + ux * from
+      const y0 = a.y + uy * from
+      const x1 = b.x - ux * to
+      const y1 = b.y - uy * to
+      g.lineBetween(x0, y0, x1, y1)
+      // 圆头线帽
+      g.fillStyle(color, 1)
+      g.fillCircle(x0, y0, width / 2)
+      g.fillCircle(x1, y1, width / 2)
     }
   }
 

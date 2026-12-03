@@ -3,12 +3,15 @@ import { RESOURCES } from '../data/resources'
 import type { Battlefield, Galaxy, GalaxyPlanet } from '../game/galaxy'
 import { battlefieldStats, galaxyStats } from '../game/galaxy'
 import { battleLabel, t } from '../i18n'
+import { buildPhaseGraph } from '../sim/phase'
 import { OWNER } from '../sim/types'
 import type { RunState } from '../store'
 import { CSS, UNIT_CSS } from '../view/palette'
 import { drawShapeOnCanvas } from '../view/shapes'
 
 const OWNER_CSS = [CSS.player, CSS.enemy, CSS.neutral]
+/** 航线端头离站台边缘的空隙（屏幕像素），让线不贴着星球 */
+const STATION_GAP = 11
 
 export interface GalaxyRecordView {
   name: string
@@ -24,6 +27,8 @@ export interface GalaxyMapCallbacks {
 export interface GalaxyMapOptions {
   /** 嵌在其它面板里：去掉全屏定位与内边距 */
   embedded?: boolean
+  /** 首页背景：只画航线和站点，不显示文字、按钮与驻军 */
+  backdrop?: boolean
 }
 
 /** 战后星图：显示星系全貌与系统选好的下一战场 */
@@ -35,6 +40,7 @@ export class GalaxyMap {
   private readonly metaEl: HTMLDivElement
   private readonly hintEl: HTMLSpanElement
   private readonly startBtn: HTMLButtonElement
+  private readonly backdrop: boolean
   private galaxy: Galaxy | null = null
   private battlefield: Battlefield | null = null
   private record: GalaxyRecordView | null = null
@@ -44,8 +50,15 @@ export class GalaxyMap {
   }
 
   constructor(parent: HTMLElement, callbacks: GalaxyMapCallbacks, options: GalaxyMapOptions = {}) {
+    this.backdrop = options.backdrop === true
     this.root = document.createElement('div')
-    this.root.className = options.embedded ? 'galaxy-panel galaxy-panel--embedded' : 'galaxy-panel'
+    this.root.className = [
+      'galaxy-panel',
+      options.embedded ? 'galaxy-panel--embedded' : '',
+      this.backdrop ? 'galaxy-panel--backdrop' : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
     this.root.style.display = 'none'
 
     const head = document.createElement('div')
@@ -105,6 +118,15 @@ export class GalaxyMap {
     this.battleIndex = record.battles
     this.updateText(record.name)
     this.startBtn.style.display = 'none'
+    this.draw()
+  }
+
+  /** 首页背景：只展示当前对局的星图，不挂战场高亮 */
+  showBackdrop(galaxy: Galaxy): void {
+    this.galaxy = galaxy
+    this.battlefield = null
+    this.record = null
+    this.root.style.display = 'flex'
     this.draw()
   }
 
@@ -183,34 +205,91 @@ export class GalaxyMap {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, width, height)
 
-    const pad = 30
-    const scale = Math.min((width - pad * 2) / galaxy.width, (height - pad * 2) / galaxy.height)
+    // 首页背景用 cover 铺满整屏（横屏裁一点边、竖屏裁两侧也好看），
+    // 正常星图仍然完整留边显示
+    const scale = this.backdrop
+      ? Math.max(width / galaxy.width, height / galaxy.height)
+      : Math.min((width - 60) / galaxy.width, (height - 60) / galaxy.height)
     const ox = (width - galaxy.width * scale) / 2
     const oy = (height - galaxy.height * scale) / 2
     const sx = (x: number): number => ox + x * scale
     const sy = (y: number): number => oy + y * scale
 
     if (this.battlefield) {
-      const points = this.battlefield.planets
+      const fieldPlanets = this.battlefield.planets
         .map((id) => galaxy.planets[id])
         .filter((planet): planet is GalaxyPlanet => Boolean(planet))
-        .map((planet) => ({ x: sx(planet.x), y: sy(planet.y) }))
+      const points = fieldPlanets.map((planet) => ({ x: sx(planet.x), y: sy(planet.y) }))
       const hull = convexHull(points)
       if (hull.length >= 3) {
-        ctx.beginPath()
-        hull.forEach((point, index) => {
-          if (index === 0) ctx.moveTo(point.x, point.y)
-          else ctx.lineTo(point.x, point.y)
-        })
-        ctx.closePath()
-        ctx.fillStyle = 'rgba(246, 242, 234, 0.05)'
+        // 凸包取的是行星中心，直接填色会把角落行星切掉一半；
+        // 先按最大站台半径向外扩一圈，保证每颗行星都被完整包住。
+        const maxRadius = fieldPlanets.reduce(
+          (max, planet) => Math.max(max, this.radiusOf(planet, scale)),
+          0,
+        )
+        const margin = maxRadius + Math.min(16, maxRadius * 2.4)
+        const region = offsetConvexPolygon(hull, margin)
+
+        // 圆角半径不能超过最短边的一半，否则小屏上 arcTo 会扭曲
+        let shortest = Infinity
+        for (let i = 0; i < region.length; i++) {
+          const p = region[i] as { x: number; y: number }
+          const q = region[(i + 1) % region.length] as { x: number; y: number }
+          shortest = Math.min(shortest, Math.hypot(q.x - p.x, q.y - p.y))
+        }
+        const corner = Math.max(10, Math.min(30, shortest * 0.28))
+
+        // 下一战场：圆角软区域 + 外发光，比纯平涂更容易一眼认出来
+        ctx.save()
+        ctx.lineJoin = 'round'
+        roundedPolygon(ctx, region, corner)
+        ctx.shadowColor = 'rgba(246, 242, 234, 0.34)'
+        ctx.shadowBlur = 30
+        ctx.fillStyle = 'rgba(246, 242, 234, 0.11)'
         ctx.fill()
-        ctx.setLineDash([5, 4])
-        ctx.lineWidth = 1.4
-        ctx.strokeStyle = 'rgba(246, 242, 234, 0.45)'
+        ctx.restore()
+
+        ctx.save()
+        roundedPolygon(ctx, region, corner)
+        ctx.strokeStyle = 'rgba(246, 242, 234, 0.28)'
+        ctx.lineWidth = 2.5
         ctx.stroke()
-        ctx.setLineDash([])
+        ctx.restore()
       }
+    }
+
+    // 航线网络：整张星图铺成一张地铁图，同阵营连成同色线路
+    const graph = buildPhaseGraph(galaxy.planets)
+    ctx.lineCap = 'round'
+    for (const link of graph.links) {
+      const a = galaxy.planets[link.a]
+      const b = galaxy.planets[link.b]
+      if (!a || !b) continue
+      const ax = sx(a.x)
+      const ay = sy(a.y)
+      const bx = sx(b.x)
+      const by = sy(b.y)
+      const len = Math.hypot(bx - ax, by - ay) || 1
+      const ux = (bx - ax) / len
+      const uy = (by - ay) / len
+      // 线在站台外留一圈空隙，不贴着星球；端头是圆的。
+      // 小屏上星球本来就密，空隙按剩余长度收缩，保证线路还能看见。
+      const ra = this.radiusOf(a, scale)
+      const rb = this.radiusOf(b, scale)
+      const gap = Math.min(STATION_GAP, Math.max(2, (len - ra - rb) * 0.3))
+      const from = ra + gap
+      const to = rb + gap
+      if (len <= from + to + 3) continue
+      const sameOwner = a.owner === b.owner && a.owner !== OWNER.neutral
+      ctx.beginPath()
+      ctx.moveTo(ax + ux * from, ay + uy * from)
+      ctx.lineTo(bx - ux * to, by - uy * to)
+      ctx.strokeStyle = sameOwner
+        ? withAlpha(OWNER_CSS[a.owner] ?? CSS.neutral, 0.45)
+        : withAlpha(CSS.neutral, 0.15)
+      ctx.lineWidth = sameOwner ? 3.4 : 2.2
+      ctx.stroke()
     }
 
     for (const planet of galaxy.planets) {
@@ -222,12 +301,17 @@ export class GalaxyMap {
         const planet = galaxy.planets[id]
         if (!planet) continue
         ctx.beginPath()
-        ctx.arc(sx(planet.x), sy(planet.y), Math.max(7, planet.r * scale * 0.55) + 4, 0, Math.PI * 2)
-        ctx.strokeStyle = 'rgba(246, 242, 234, 0.8)'
-        ctx.lineWidth = 1.3
+        ctx.arc(sx(planet.x), sy(planet.y), this.radiusOf(planet, scale) + 5, 0, Math.PI * 2)
+        ctx.strokeStyle = 'rgba(246, 242, 234, 0.85)'
+        ctx.lineWidth = 2
         ctx.stroke()
       }
     }
+  }
+
+  /** 星图上的站台半径：航线端口、锚点圈和星球本体共用 */
+  private radiusOf(planet: GalaxyPlanet, scale: number): number {
+    return Math.max(3.8, planet.r * scale * 0.82)
   }
 
   private drawPlanet(
@@ -237,56 +321,44 @@ export class GalaxyMap {
     y: number,
     scale: number,
   ): void {
-    const pr = Math.max(3, planet.r * scale * 0.55)
+    const pr = this.radiusOf(planet, scale)
     const kind = PLANET_KINDS[planet.kind]
     const kindColor = kind.css
     const unfought = Boolean(this.record) && planet.fought === 0
+
+    // 黑底挖空：让航线像地铁图一样在站台边缘停住
+    ctx.beginPath()
+    ctx.arc(x, y, pr + 2.8, 0, Math.PI * 2)
+    ctx.fillStyle = '#000000'
+    ctx.fill()
 
     // 星球类型装饰
     const ringed = kind.id === 'gas' || kind.id === 'ice'
     if (ringed) {
       ctx.beginPath()
-      ctx.ellipse(x, y, pr * 1.9, pr * 0.7, -0.3, 0, Math.PI * 2)
+      ctx.ellipse(x, y, pr * 1.85, pr * 0.62, -0.3, 0, Math.PI * 2)
       ctx.strokeStyle = kindColor
-      ctx.globalAlpha = 0.35
-      ctx.lineWidth = 1.2
+      ctx.globalAlpha = 0.4
+      ctx.lineWidth = 1.6
       ctx.stroke()
       ctx.globalAlpha = 1
     }
-    const moons =
-      kind.id === 'gas' ? 2 : kind.id === 'ice' ? 1 : kind.id === 'rocky' ? 1 : kind.id === 'lava' ? 3 : 0
-    if (moons > 0) {
-      ctx.fillStyle = kindColor
-      ctx.globalAlpha = 0.55
-      for (let i = 0; i < moons; i++) {
-        const angle = (i * Math.PI * 2) / moons + planet.id * 0.9
-        ctx.beginPath()
-        ctx.arc(
-          x + Math.cos(angle) * pr * 1.8,
-          y + Math.sin(angle) * pr * 0.7,
-          Math.max(1, pr * 0.22),
-          0,
-          Math.PI * 2,
-        )
-        ctx.fill()
-      }
-      ctx.globalAlpha = 1
-    }
 
+    const ownerCss = unfought ? '#26262b' : (OWNER_CSS[planet.owner] ?? CSS.neutral)
     ctx.beginPath()
     ctx.arc(x, y, pr, 0, Math.PI * 2)
-    ctx.fillStyle = unfought ? '#3a3a44' : (OWNER_CSS[planet.owner] ?? CSS.neutral)
+    ctx.fillStyle = ownerCss
     ctx.fill()
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)'
-    ctx.lineWidth = 1
+    ctx.strokeStyle = unfought ? 'rgba(246, 242, 234, 0.16)' : withAlpha(ownerCss, 0.6)
+    ctx.lineWidth = Math.min(2.4, Math.max(1.4, pr * 0.42))
     ctx.stroke()
 
     if (planet.resource) {
       ctx.beginPath()
-      ctx.arc(x, y, pr * 2.1, 0, Math.PI * 2)
+      ctx.arc(x, y, pr * 1.95, 0, Math.PI * 2)
       ctx.strokeStyle = RESOURCES[planet.resource].css
-      ctx.globalAlpha = 0.8
-      ctx.lineWidth = 1
+      ctx.globalAlpha = 0.75
+      ctx.lineWidth = 2
       ctx.stroke()
       ctx.globalAlpha = 1
     }
@@ -298,24 +370,27 @@ export class GalaxyMap {
     // 已参战但不在当前战场：淡圈标记
     if (!this.record && !inField && planet.fought > 0) {
       ctx.beginPath()
-      ctx.arc(x, y, pr * 1.35, 0, Math.PI * 2)
-      ctx.strokeStyle = 'rgba(246, 242, 234, 0.22)'
-      ctx.lineWidth = 1
+      ctx.arc(x, y, pr * 1.45, 0, Math.PI * 2)
+      ctx.strokeStyle = 'rgba(246, 242, 234, 0.2)'
+      ctx.lineWidth = 1.4
       ctx.stroke()
     }
+
+    // 首页背景只保留站点本身，不画驻军图标和数字
+    if (this.backdrop) return
 
     const showGarrison = Boolean(this.record) || inField
     if (!showGarrison) return
 
-    const iconSize = Math.max(7, Math.min(13, pr * 1.7))
-    this.drawUnitIcon(ctx, planet, x, y + pr * 2.2 + iconSize * 0.5, iconSize, unfought)
+    const iconSize = Math.max(8, Math.min(14, pr * 1.8))
+    this.drawUnitIcon(ctx, planet, x, y + pr * 2.1 + iconSize * 0.5, iconSize, unfought)
 
     const count = planet.stacks.reduce((sum, stack) => sum + stack.count, 0)
-    const fontSize = Math.max(8, pr * 1.1)
+    const fontSize = Math.max(8.5, pr * 1.15)
     ctx.font = `${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`
     ctx.textAlign = 'center'
     ctx.fillStyle = unfought ? CSS.dim : (OWNER_CSS[planet.owner] ?? CSS.dim)
-    ctx.fillText(String(count), x, y + pr * 2.2 + iconSize + fontSize * 1.2)
+    ctx.fillText(String(count), x, y + pr * 2.1 + iconSize + fontSize * 1.25)
   }
 
   /** 用统一形状画一个小兵种图标（与商店、游戏内飞船同形） */
@@ -333,6 +408,75 @@ export class GalaxyMap {
     drawShapeOnCanvas(ctx, `ship-${planet.activeType}`, x, y, size, color)
     ctx.restore()
   }
+}
+
+/** #RRGGBB + 透明度 → rgba()，星图航线用 */
+function withAlpha(hex: string, alpha: number): string {
+  const value = Number.parseInt(hex.replace('#', ''), 16)
+  const r = (value >> 16) & 0xff
+  const g = (value >> 8) & 0xff
+  const b = value & 0xff
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+/** 凸多边形向外平移：每个顶点沿两侧外法线的角平分线外移，保证角落行星被完整包住 */
+function offsetConvexPolygon(
+  points: Array<{ x: number; y: number }>,
+  distance: number,
+): Array<{ x: number; y: number }> {
+  const count = points.length
+  if (count < 3) return points
+  const cx = points.reduce((sum, point) => sum + point.x, 0) / count
+  const cy = points.reduce((sum, point) => sum + point.y, 0) / count
+
+  const normals = points.map((point, index) => {
+    const next = points[(index + 1) % count] as { x: number; y: number }
+    const dx = next.x - point.x
+    const dy = next.y - point.y
+    const len = Math.hypot(dx, dy) || 1
+    let nx = dy / len
+    let ny = -dx / len
+    const mx = (point.x + next.x) / 2 - cx
+    const my = (point.y + next.y) / 2 - cy
+    if (nx * mx + ny * my < 0) {
+      nx = -nx
+      ny = -ny
+    }
+    return { x: nx, y: ny }
+  })
+
+  return points.map((point, index) => {
+    const prev = normals[(index - 1 + count) % count] as { x: number; y: number }
+    const next = normals[index] as { x: number; y: number }
+    let bx = prev.x + next.x
+    let by = prev.y + next.y
+    const blen = Math.hypot(bx, by)
+    if (blen < 1e-6) return { x: point.x, y: point.y }
+    bx /= blen
+    by /= blen
+    const cos = bx * prev.x + by * prev.y
+    const step = distance / Math.max(0.3, cos)
+    return { x: point.x + bx * step, y: point.y + by * step }
+  })
+}
+
+/** 圆角多边形：把凸包尖角磨圆，和整体玩具感一致 */
+function roundedPolygon(
+  ctx: CanvasRenderingContext2D,
+  points: Array<{ x: number; y: number }>,
+  radius: number,
+): void {
+  if (points.length < 3) return
+  const first = points[0] as { x: number; y: number }
+  const second = points[1] as { x: number; y: number }
+  ctx.beginPath()
+  ctx.moveTo((first.x + second.x) / 2, (first.y + second.y) / 2)
+  for (let i = 1; i <= points.length; i++) {
+    const current = points[i % points.length] as { x: number; y: number }
+    const next = points[(i + 1) % points.length] as { x: number; y: number }
+    ctx.arcTo(current.x, current.y, next.x, next.y, radius)
+  }
+  ctx.closePath()
 }
 
 function convexHull(points: Array<{ x: number; y: number }>): Array<{ x: number; y: number }> {
