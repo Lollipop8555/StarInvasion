@@ -113,6 +113,11 @@ export interface Dict {
   startChips: readonly string[]
   startTitle: string
   startSubtitle: string
+  difficulty: string
+  difficultyEasy: string
+  difficultyNormal: string
+  difficultyHard: string
+  difficultyHint: string
   startNew: string
   startContinue: string
   startNewRun: string
@@ -239,6 +244,11 @@ const DICT: Record<Lang, Dict> = {
     startChips: ['肉鸽', '星图征服', '单人'],
     startTitle: '星际侵略',
     startSubtitle: '指挥舰队，占领宇宙',
+    difficulty: '难度',
+    difficultyEasy: '轻松',
+    difficultyNormal: '标准',
+    difficultyHard: '硬核',
+    difficultyHint: '影响 AI 的思考速度、进攻强度和军工成长',
     startNew: '开始游戏',
     startContinue: '继续游戏',
     startNewRun: '新游戏',
@@ -358,6 +368,11 @@ const DICT: Record<Lang, Dict> = {
     startChips: ['ROGUELITE', 'STAR MAP', 'SOLO'],
     startTitle: 'Star Invasion',
     startSubtitle: 'Command your fleet. Conquer the universe.',
+    difficulty: 'Difficulty',
+    difficultyEasy: 'Relaxed',
+    difficultyNormal: 'Standard',
+    difficultyHard: 'Brutal',
+    difficultyHint: 'Changes how fast and how hard the AI thinks, attacks and builds up',
     startNew: 'Start Run',
     startContinue: 'Continue Run',
     startNewRun: 'New Run',

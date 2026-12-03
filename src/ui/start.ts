@@ -1,4 +1,6 @@
 import { sfx } from '../audio/sfx'
+import type { Difficulty } from '../difficulty'
+import { DIFFICULTY_ORDER, getDifficulty, setDifficulty } from '../difficulty'
 import { t } from '../i18n'
 import { ICONS } from './hud'
 
@@ -42,6 +44,9 @@ export class StartPanel {
   private readonly titleEl: HTMLHeadingElement
   private readonly subEl: HTMLParagraphElement
   private readonly chipsEl: HTMLDivElement
+  private readonly difficultyEl: HTMLDivElement
+  private readonly difficultyLabelEl: HTMLSpanElement
+  private readonly difficultyBtns = new Map<Difficulty, HTMLButtonElement>()
   private readonly footEl: HTMLDivElement
   private readonly primaryBtn: HTMLButtonElement
   private readonly primaryLabel: HTMLSpanElement
@@ -116,6 +121,28 @@ export class StartPanel {
     this.chipsEl = document.createElement('div')
     this.chipsEl.className = 'start-chips'
 
+    // 难度：只影响 AI 的思考速度、行为等级与军工成长
+    this.difficultyEl = document.createElement('div')
+    this.difficultyEl.className = 'start-difficulty'
+    this.difficultyLabelEl = document.createElement('span')
+    this.difficultyLabelEl.className = 'start-difficulty-label'
+    const difficultyOpts = document.createElement('div')
+    difficultyOpts.className = 'start-difficulty-opts'
+    for (const difficulty of DIFFICULTY_ORDER) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'start-difficulty-btn'
+      button.dataset.difficulty = difficulty
+      button.addEventListener('click', () => {
+        setDifficulty(difficulty)
+        sfx.ui()
+        this.render()
+      })
+      this.difficultyBtns.set(difficulty, button)
+      difficultyOpts.append(button)
+    }
+    this.difficultyEl.append(this.difficultyLabelEl, difficultyOpts)
+
     const actions = document.createElement('div')
     actions.className = 'start-actions'
     this.primaryBtn = document.createElement('button')
@@ -181,7 +208,7 @@ export class StartPanel {
     this.legacyOkEl = legacyOk
     this.legacyStartEl = legacyStart
 
-    body.append(brand, this.titleEl, this.chipsEl, this.subEl, actions, this.legacyEl)
+    body.append(brand, this.titleEl, this.chipsEl, this.subEl, this.difficultyEl, actions, this.legacyEl)
 
     this.footEl = document.createElement('div')
     this.footEl.className = 'start-foot'
@@ -239,6 +266,21 @@ export class StartPanel {
     this.titleEl.textContent = dict.startTitle
     this.subEl.textContent = dict.startSubtitle
     this.footEl.textContent = dict.startFoot
+
+    const difficulty = getDifficulty()
+    const difficultyLabels: Record<Difficulty, string> = {
+      easy: dict.difficultyEasy,
+      normal: dict.difficultyNormal,
+      hard: dict.difficultyHard,
+    }
+    this.difficultyEl.title = dict.difficultyHint
+    this.difficultyLabelEl.textContent = dict.difficulty
+    for (const [value, button] of this.difficultyBtns) {
+      button.textContent = difficultyLabels[value]
+      const active = value === difficulty
+      button.classList.toggle('is-active', active)
+      button.setAttribute('aria-pressed', active ? 'true' : 'false')
+    }
 
     // 题材标签：纯装饰，跟随语言切换
     const chips = dict.startChips

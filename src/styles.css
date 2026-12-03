@@ -1618,6 +1618,52 @@ body {
   color: var(--dim);
 }
 
+.start-difficulty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  color: var(--dim);
+}
+
+.start-difficulty-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+}
+
+.start-difficulty-opts {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.start-difficulty-btn {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 5px 12px;
+  color: var(--dim);
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 160ms var(--ease), color 160ms var(--ease);
+}
+
+.start-difficulty-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.start-difficulty-btn.is-active {
+  background: var(--player);
+  color: #001018;
+  font-weight: 600;
+}
+
 .start-actions {
   display: flex;
   flex-direction: column;

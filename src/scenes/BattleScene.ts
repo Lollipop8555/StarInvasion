@@ -3,6 +3,7 @@ import { sfx } from '../audio/sfx'
 import { CHARGE_TIERS, MAX_SHIPS, TICK, WORLD_HEIGHT, WORLD_WIDTH, renderScale } from '../constants'
 import { levelConfig } from '../data/levels'
 import type { LevelConfig } from '../data/levels'
+import { applyDifficulty } from '../difficulty'
 import {
   GALAXY_HEIGHT,
   GALAXY_WIDTH,
@@ -19,6 +20,7 @@ import { distance } from '../sim/math'
 import { garrisonCount, unitHp } from '../sim/planet'
 import { accumulate } from '../sim/resolve'
 import { ownedTypes } from '../run/roster'
+import { enemyTiers, runEnemyTurn } from '../run/enemy'
 import type { Planet } from '../sim/types'
 import { OWNER } from '../sim/types'
 import { clearRun, loadRun, newRun, saveRun } from '../store'
@@ -161,7 +163,7 @@ export class BattleScene extends Phaser.Scene {
       this.localToGalaxy = setup.localToGalaxy
       seed = (run.seed ^ (run.battleIndex * 2654435761)) >>> 0
     } else {
-      config = levelConfig(devLevel || run.level)
+      config = applyDifficulty(levelConfig(devLevel || run.level))
     }
 
     this.cameras.main.setBackgroundColor(COLORS.bg)
@@ -227,6 +229,12 @@ export class BattleScene extends Phaser.Scene {
       if (slot.tier > prev) tiers[slot.typeId] = slot.tier
     }
     this.battle.setLoadout(accumulate(run.items, run.roster.slots.length), tiers)
+    if (this.galaxyMode && run.enemy) {
+      this.battle.setEnemyLoadout(
+        accumulate(run.enemy.items, run.enemy.roster.slots.length),
+        enemyTiers(run.enemy.roster),
+      )
+    }
 
     if (!this.galaxyMode) {
       const home = this.battle.planets[this.battle.homePlanetId]
@@ -544,6 +552,8 @@ export class BattleScene extends Phaser.Scene {
         this.scene.start('Start')
         return
       }
+      // 红方也按自己的军工账本经营：结算收入、逛自己的商店、把新机型铺回星球
+      if (run.enemy) runEnemyTurn(run.enemy, run.galaxy, run.seed, run.battleIndex)
       saveRun(run)
       this.scene.start('Shop')
       return

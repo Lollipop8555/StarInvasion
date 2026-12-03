@@ -116,10 +116,14 @@ export class Battle {
   private mods: LoadoutMods = emptyMods()
   /** 敌方 AI 的构筑（默认空）；只有基准测试/关卡预设才会填 */
   private enemyMods: LoadoutMods = emptyMods()
+  /** 红方编队里各机型的最高阶（来自它自己的商店） */
+  private enemyRosterTiers: Partial<Record<UnitTypeId, number>> = {}
   private rosterTiers: Partial<Record<UnitTypeId, number>> = {}
   private aiTimer = 1.5
   /** 行为等级 T0~T3，由场次与危机度决定（见 ai.ts） */
   private readonly aiTier: number
+  /** AI 决策间隔：难度设置直接控制它的“反应速度” */
+  private readonly aiInterval: number
   /** 索敌网格尺寸：银河战场坐标会超过经典世界的 1600×900 */
   private readonly gridWidth: number
   private readonly gridHeight: number
@@ -151,6 +155,7 @@ export class Battle {
     this.gridHeight = Math.max(WORLD_HEIGHT, maxY + 300)
     this.cap = opts.level.cap
     this.aiTier = opts.level.tier ?? aiTierOf(Math.max(0, opts.level.level - 1), 0)
+    this.aiInterval = Math.max(0.3, opts.level.aiInterval ?? 1)
     this.aiEnabled = opts.ai !== false
     this.ships = Array.from({ length: MAX_SHIPS }, () => makeEmptyShip())
     const home =
@@ -385,20 +390,27 @@ export class Battle {
     this.rosterTiers = tiers
   }
 
-  /** 给敌方也套一套构筑：用于验证"同等加点下不同流派"的克制关系 */
-  setEnemyLoadout(mods: LoadoutMods): void {
+  /** 给敌方也套一套构筑：红方同样从自己的商店获得道具与机型阶数 */
+  setEnemyLoadout(
+    mods: LoadoutMods,
+    tiers: Partial<Record<UnitTypeId, number>> = {},
+  ): void {
     this.enemyMods = mods
+    this.enemyRosterTiers = tiers
   }
 
-  /** 某颗星当前的有效驻军上限：己方吃上限道具，敌方不吃 */
+  /** 某颗星当前的有效驻军上限：双方各自吃自己的上限道具 */
   garrisonCapOf(planet: Planet): number {
-    return planet.garrisonCap + (planet.owner === OWNER.player ? this.mods.garrisonCap : 0)
+    if (planet.owner === OWNER.player) return planet.garrisonCap + this.mods.garrisonCap
+    if (planet.owner === OWNER.enemy) return planet.garrisonCap + this.enemyMods.garrisonCap
+    return planet.garrisonCap
   }
 
-  /** 玩家某机型的当前阶数；敌方恒为 1 阶 */
+  /** 玩家某机型的当前阶数；红方按自己编队的阶数，默认 1 阶 */
   private tierFor(owner: Owner, typeId: UnitTypeId): number {
-    if (owner !== OWNER.player) return 1
-    return this.rosterTiers[typeId] ?? 1
+    if (owner === OWNER.player) return this.rosterTiers[typeId] ?? 1
+    if (owner === OWNER.enemy) return this.enemyRosterTiers[typeId] ?? 1
+    return 1
   }
 
   // ---------------------------------------------------------------- 敌方 AI
@@ -408,8 +420,8 @@ export class Battle {
     this.aiTimer -= dt
     if (this.recallCooldown > 0) this.recallCooldown -= dt
     if (this.aiTimer > 0) return
-    // 每 1 秒只做一个决策：增援 / 反打 / 一条进攻线
-    this.aiTimer = 1
+    // 每个决策间隔只做一个决策：增援 / 反打 / 一条进攻线
+    this.aiTimer = this.aiInterval
 
     const tier = this.aiTier
     const profile = AI_PROFILES[tier] as AiProfile

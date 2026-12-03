@@ -8,6 +8,8 @@ import {
   selectBattlefield,
 } from './game/galaxy'
 import type { ShopOffer } from './run/shop'
+import type { EnemyState } from './run/enemy'
+import { applyEnemyTypes, createEnemyState, enemyStarterFor } from './run/enemy'
 import { unitHp } from './sim/planet'
 import { OWNER } from './sim/types'
 import type { UnitTypeId } from './sim/types'
@@ -38,6 +40,8 @@ export interface RunState {
   result: 'running' | 'won' | 'lost'
   /** 起始机型是否已应用到玩家初始星球（旧存档迁移用） */
   starterApplied?: boolean
+  /** 红方独立的军工账本：积分、编队、道具都由它自己经营 */
+  enemy?: EnemyState
 }
 
 const KEY = 'stswarm.v2.run'
@@ -56,6 +60,20 @@ export function newRun(seed: number, starter: UnitTypeId): RunState {
       topHp: unitHp(starter, stack.tier),
     }))
   }
+  // 红方也有自己的开局机型：同样只使用“商店里有”的兵种
+  const enemyStarter = enemyStarterFor(normalized)
+  for (const planet of galaxy.planets) {
+    if (planet.owner !== OWNER.enemy) continue
+    planet.activeType = enemyStarter
+    planet.stacks = planet.stacks.map((stack) => ({
+      ...stack,
+      typeId: enemyStarter,
+      tier: 1,
+      topHp: unitHp(enemyStarter, 1),
+    }))
+  }
+  const enemy = createEnemyState(enemyStarter)
+  applyEnemyTypes(galaxy, enemy.roster)
   // 新局开始后旧版存档已无意义，可以清掉
   removeOldKey()
   return {
@@ -73,6 +91,7 @@ export function newRun(seed: number, starter: UnitTypeId): RunState {
     battlefield: selectBattlefield(galaxy, 0),
     result: 'running',
     starterApplied: true,
+    enemy,
   }
 }
 
@@ -104,6 +123,7 @@ export function loadRun(): RunState | null {
       parsed.battlefield = selectBattlefield(fresh, 0)
       parsed.result = 'running'
       parsed.starterApplied = false
+      parsed.enemy = undefined
     }
 
     // 旧存档迁移：之前起始机型没有写入星系，玩家选蜂群却出别的机型
@@ -122,6 +142,25 @@ export function loadRun(): RunState | null {
       }
       parsed.starterApplied = true
     }
+
+    // 旧存档没有红方军工账本：按当前种子补一套，并把红方星球换成它编队里的机型
+    if (!parsed.enemy || !parsed.enemy.roster || !Array.isArray(parsed.enemy.roster.slots)) {
+      const enemyStarter = enemyStarterFor(parsed.seed)
+      parsed.enemy = createEnemyState(enemyStarter)
+      if (!Array.isArray(parsed.enemy.items)) parsed.enemy.items = []
+      if (typeof parsed.enemy.credits !== 'number') parsed.enemy.credits = 0
+      for (const planet of parsed.galaxy.planets) {
+        if (planet.owner !== OWNER.enemy) continue
+        planet.activeType = enemyStarter
+        planet.stacks = planet.stacks.map((stack) => ({
+          ...stack,
+          typeId: enemyStarter,
+          tier: 1,
+          topHp: unitHp(enemyStarter, 1),
+        }))
+      }
+    }
+    applyEnemyTypes(parsed.galaxy, parsed.enemy.roster)
 
     // 旧版本可能把整片领地当成首战（15V15）；载入时把不合规的大地图重选一次
     if (parsed.result === 'running') {

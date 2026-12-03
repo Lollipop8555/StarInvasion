@@ -13,4 +13,23 @@ describe('起始机型', () => {
     }
     expect(run.starterApplied).toBe(true)
   })
+
+  it('红方从自己的开局机型起步，不占用玩家的编队与道具', () => {
+    const run = newRun(20261201, 'drone')
+    const enemy = run.enemy
+    expect(enemy).toBeDefined()
+    if (!enemy) return
+
+    expect(enemy.credits).toBe(0)
+    expect(enemy.roster.slots).toHaveLength(1)
+    expect(enemy.items).toEqual([])
+
+    const starter = enemy.roster.slots[0]!.typeId
+    const theirs = run.galaxy.planets.filter((planet) => planet.owner === OWNER.enemy)
+    expect(theirs.length).toBeGreaterThan(0)
+    for (const planet of theirs) {
+      expect(planet.activeType).toBe(starter)
+      for (const stack of planet.stacks) expect(stack.typeId).toBe(starter)
+    }
+  })
 })

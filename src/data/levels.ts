@@ -10,6 +10,8 @@ export interface LevelConfig {
   ai: number
   /** AI 行为等级 0~3；经典模式不填则按关卡推导 */
   tier?: number
+  /** AI 两次决策之间的最小间隔（秒）；不填按 1 秒 */
+  aiInterval?: number
 }
 
 export const LEVELS: readonly LevelConfig[] = [

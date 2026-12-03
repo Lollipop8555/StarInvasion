@@ -1,4 +1,5 @@
 import { GARRISON_CAP_BASE } from '../constants'
+import { applyDifficulty } from '../difficulty'
 import { PLANET_KIND_LIST } from '../data/planetKinds'
 import type { PlanetKind } from '../data/planetKinds'
 import { NON_GOLD_RESOURCES } from '../data/resources'
@@ -1422,7 +1423,7 @@ export function buildBattle(
     tier,
   }
 
-  return { battlefield: field, planets, localToGalaxy, config }
+  return { battlefield: field, planets, localToGalaxy, config: applyDifficulty(config) }
 }
 
 /** 把战场结果写回星系 */
