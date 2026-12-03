@@ -398,6 +398,22 @@ const GENERAL_SEEDS: ReadonlyArray<[string, string, string, Rarity, ItemEffect[]
     { stat: 'range', value: 0.08 },
     { stat: 'prod', value: 0.08 },
   ]],
+  ['frag-barrage', '破片弹幕', 'Frag Barrage', 'common', [
+    { stat: 'splash', value: 0.35 },
+    { stat: 'atkCd', value: 0.05 },
+  ]],
+  ['fire-field', '燃烧星域', 'Incendiary Field', 'rare', [
+    { stat: 'splash', value: 0.35 },
+    { stat: 'slow', value: 0.2 },
+  ]],
+  ['cluster-barrage', '集束弹幕', 'Cluster Barrage', 'rare', [
+    { stat: 'splash', value: 0.5 },
+    { stat: 'atkCd', value: 0.08 },
+  ]],
+  ['sunder-round', '穿甲重弹', 'Sunder Round', 'common', [
+    { stat: 'pierce', value: 0.25 },
+    { stat: 'atk', value: 0.08 },
+  ]],
 ]
 
 function buildItems(seeds: readonly Seed[]): ItemDef[] {
@@ -484,7 +500,7 @@ const MASS_BY_ID: Record<string, number> = {
   'spec-drone-4': -0.5,
 }
 
-/** 全部道具：11 件手工道具 + 60 件机型专属 + 48 件通用 */
+/** 全部道具：11 件手工道具 + 60 件机型专属 + 52 件通用 */
 export const ITEMS: readonly ItemDef[] = [...CURATED, ...SPECIAL_ITEMS, ...GENERAL_ITEMS].map(
   (item) => ({
     ...item,

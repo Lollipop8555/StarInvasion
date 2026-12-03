@@ -18,7 +18,7 @@ export const SPLIT_BASE = 2
  * 太短 → 母体几乎立刻裂变，射程优势没有兑现的余地；
  * 太长 → 蜂群整体变成一串慢动作的靶子，机海直接消失。
  */
-export const SPLIT_CHARGE = 0.9
+export const SPLIT_CHARGE = 1.1
 
 /**
  * 准备期间的移速倍率：正在聚能分裂的母体几乎挪不动
@@ -65,6 +65,17 @@ export const CHILD_HP_INHERIT = 0.15
 
 /** 子体继承母体攻击成长的比例 */
 export const CHILD_ATK_INHERIT = 0.2
+
+/**
+ * 每多一代，子体攻击/血量的乘性衰减。
+ *
+ * 分裂数量是指数级的（2^代数），如果子体属性只做加性回填，
+ * 总输出会随代数线性膨胀，最后变成"数量多 + 质量不降"的碾压。
+ * 用乘法衰减让第三代、第四代真正变弱：第一代保持不变，
+ * 裸装蜂群（只分裂一次）不受影响，只有堆分裂代数的构筑会付出代价。
+ */
+export const CHILD_ATK_DECAY = 0.6
+export const CHILD_HP_DECAY = 0.85
 
 /** 一个蜂群母体最终能分裂出的总单位数 */
 export function splitTotal(tier: number, base = SPLIT_BASE): number {
@@ -116,14 +127,18 @@ export function canBloomOnDeath(ship: Ship, killerDist: number): boolean {
   return killerDist <= SPLIT_MELEE_RANGE
 }
 
-/** 子体血量：基础 0.7 点，继承母体成长的 15% */
-export function childHp(motherHp: number): number {
-  return Math.max(1, Math.round(CHILD_HP_BASE + (motherHp - FP) * CHILD_HP_INHERIT))
+/** 子体血量：基础 0.7 点，继承母体成长，并按代数乘性衰减 */
+export function childHp(motherHp: number, gen = 1): number {
+  const base = CHILD_HP_BASE + (motherHp - FP) * CHILD_HP_INHERIT
+  const decay = Math.pow(CHILD_HP_DECAY, Math.max(0, gen - 1))
+  return Math.max(1, Math.round(base * decay))
 }
 
-/** 子体攻击：基础 0.4 点，继承母体成长的 20% */
-export function childAtk(motherAtk: number): number {
-  return Math.max(1, Math.round(CHILD_ATK_BASE + (motherAtk - FP) * CHILD_ATK_INHERIT))
+/** 子体攻击：基础 0.4 点，继承母体成长，并按代数乘性衰减 */
+export function childAtk(motherAtk: number, gen = 1): number {
+  const base = CHILD_ATK_BASE + (motherAtk - FP) * CHILD_ATK_INHERIT
+  const decay = Math.pow(CHILD_ATK_DECAY, Math.max(0, gen - 1))
+  return Math.max(1, Math.round(base * decay))
 }
 
 /** 回巢聚合：多少个存活子体换回一个母体 */

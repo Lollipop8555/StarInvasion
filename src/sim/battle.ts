@@ -29,7 +29,17 @@ import {
 } from './swarm'
 import { computeWaypoint } from './tactics'
 import type { Lane } from './lane'
-import type { GameEvent, Owner, PhaseGraph, Planet, Ship, UnitTypeId, Zone } from './types'
+import type {
+  BattleTelemetry,
+  GameEvent,
+  Owner,
+  OwnerBattleTelemetry,
+  PhaseGraph,
+  Planet,
+  Ship,
+  UnitTypeId,
+  Zone,
+} from './types'
 import { OWNER } from './types'
 import { createZones, zoneIndexAt } from './zone'
 
@@ -121,6 +131,8 @@ export class Battle {
   private mods: LoadoutMods = emptyMods()
   /** 敌方 AI 的构筑（默认空）；只有基准测试/关卡预设才会填 */
   private enemyMods: LoadoutMods = emptyMods()
+  /** 产能解析缓存：键 = 阵营:机型:阶数，构筑变更时清空 */
+  private readonly prodCache = new Map<string, number>()
   /** 红方编队里各机型的最高阶（来自它自己的商店） */
   private enemyRosterTiers: Partial<Record<UnitTypeId, number>> = {}
   private rosterTiers: Partial<Record<UnitTypeId, number>> = {}
@@ -143,6 +155,12 @@ export class Battle {
   private fieldSplitTimer = 0
   /** 行军中的排队减速系数：后方船只遇到前方拥堵时降到 45% 速度 */
   private readonly transitFactor: number[] = []
+  /** 战场表面信息：只记录出场的机型/伤害/护盾/冻结，供红方跨场评估 */
+  private readonly telemetryData: [OwnerBattleTelemetry, OwnerBattleTelemetry] = [
+    emptyTelemetry(),
+    emptyTelemetry(),
+  ]
+  private telemetryTimer = 0
 
   constructor(opts: BattleOptions) {
     this.rng = new Rng(opts.seed)
@@ -217,6 +235,51 @@ export class Battle {
     this.stepPromote()
     this.stepCapture(dt)
     this.stepVictory()
+    this.sampleTelemetry(dt)
+  }
+
+  /** 本场战斗的表面信息快照：红方跨场评估只读这个，不读玩家道具列表 */
+  telemetry(): BattleTelemetry {
+    return {
+      player: cloneTelemetry(this.telemetryData[OWNER.player]),
+      enemy: cloneTelemetry(this.telemetryData[OWNER.enemy]),
+    }
+  }
+
+  private telemetryOf(owner: Owner): OwnerBattleTelemetry {
+    return this.telemetryData[owner === OWNER.enemy ? OWNER.enemy : OWNER.player]
+  }
+
+  private recordSpawn(
+    owner: Owner,
+    typeId: UnitTypeId,
+    stats: { armor: number; range: number },
+  ): void {
+    if (owner === OWNER.neutral) return
+    const data = this.telemetryOf(owner)
+    data.spawns[typeId] = (data.spawns[typeId] ?? 0) + 1
+    if (stats.armor >= 2) data.armoredSpawns += 1
+    if (stats.range >= 40) data.longRangeSpawns += 1
+  }
+
+  /** 每 0.5 秒采样一次同屏存活峰值，避免每帧遍历全部舰船 */
+  private sampleTelemetry(dt: number): void {
+    this.telemetryTimer += dt
+    if (this.telemetryTimer < 0.5) return
+    this.telemetryTimer = 0
+    let player = 0
+    let enemy = 0
+    for (const ship of this.ships) {
+      if (!ship.alive) continue
+      if (ship.owner === OWNER.player) player += 1
+      else if (ship.owner === OWNER.enemy) enemy += 1
+    }
+    if (player > this.telemetryData[OWNER.player].peakActive) {
+      this.telemetryData[OWNER.player].peakActive = player
+    }
+    if (enemy > this.telemetryData[OWNER.enemy].peakActive) {
+      this.telemetryData[OWNER.enemy].peakActive = enemy
+    }
   }
 
   drainEvents(): GameEvent[] {
@@ -414,6 +477,7 @@ export class Battle {
   setLoadout(mods: LoadoutMods, tiers: Partial<Record<UnitTypeId, number>> = {}): void {
     this.mods = mods
     this.rosterTiers = tiers
+    this.prodCache.clear()
   }
 
   /** 给敌方也套一套构筑：红方同样从自己的商店获得道具与机型阶数 */
@@ -423,6 +487,21 @@ export class Battle {
   ): void {
     this.enemyMods = mods
     this.enemyRosterTiers = tiers
+    this.prodCache.clear()
+  }
+
+  /** 某颗星当前生产机型的产能倍率：基础机型产能 × 道具与软上限 */
+  private prodOf(planet: Planet): number {
+    if (planet.owner === OWNER.neutral) return 1
+    const mods = planet.owner === OWNER.player ? this.mods : this.enemyMods
+    const tier = Math.max(1, planet.activeTier ?? this.tierFor(planet.owner, planet.activeType))
+    const key = `${planet.owner}:${planet.activeType}:${tier}`
+    let prod = this.prodCache.get(key)
+    if (prod === undefined) {
+      prod = resolveStats(planet.activeType, tier, mods).prod
+      this.prodCache.set(key, prod)
+    }
+    return prod
   }
 
   /** 某颗星当前的有效驻军上限：双方各自吃自己的上限道具 */
@@ -735,7 +814,6 @@ export class Battle {
         planet.prodAcc = 0
         continue
       }
-      const def = UNITS[planet.activeType]
       // 资源星属于谁，谁就吃到产能加成；易主后立即失效
       const bonus = prodBonus[planet.owner] ?? 0
       const cap = this.garrisonCapOf(planet)
@@ -749,7 +827,7 @@ export class Battle {
         planet.prodAcc = 0
         continue
       }
-      planet.prodAcc += planet.baseProd * def.prodMul * (1 + bonus) * dt
+      planet.prodAcc += planet.baseProd * this.prodOf(planet) * (1 + bonus) * dt
       const tier = Math.max(1, planet.activeTier ?? this.tierFor(planet.owner, planet.activeType))
       while (planet.prodAcc >= 1 && count < limit) {
         planet.prodAcc -= 1
@@ -1597,6 +1675,7 @@ export class Battle {
         splitLeft,
         motherHp,
         motherAtk,
+        mother.gen + 1,
         zone,
       )
       if (!child) break
@@ -1614,6 +1693,7 @@ export class Battle {
     splitLeft: number,
     motherHp: number,
     motherAtk: number,
+    gen: number,
     zone: Zone,
   ): Ship | null {
     const index = this.acquireSlot()
@@ -1621,21 +1701,21 @@ export class Battle {
     const ship = this.ships[index]
     if (!ship) return null
 
-    const hp = childHp(motherHp)
+    const hp = childHp(motherHp, gen)
 
     ship.id = index
     ship.alive = true
     ship.owner = owner
     ship.typeId = 'drone'
     ship.tier = tier
-    ship.gen = 1
+    ship.gen = gen
     ship.x = x
     ship.y = y
     ship.vx = 0
     ship.vy = 0
     ship.hp = hp
     ship.maxHp = hp
-    ship.atk = childAtk(motherAtk)
+    ship.atk = childAtk(motherAtk, gen)
     ship.atkCd = 1
     ship.atkTimer = this.rng.range(0, 1)
     ship.armor = 0
@@ -1670,6 +1750,7 @@ export class Battle {
     ship.waypointX = x
     ship.waypointY = y
 
+    this.recordSpawn(owner, 'drone', { armor: 0, range: DRONE_CHILD_RANGE })
     if (splitLeft > 0) zone.splitQueue.push(ship.id)
     return ship
   }
@@ -1725,6 +1806,7 @@ export class Battle {
         splitLeft,
         motherHp,
         motherAtk,
+        mother.gen + 1,
       )
       if (!child) break
       const lane =
@@ -1744,27 +1826,28 @@ export class Battle {
     splitLeft: number,
     motherHp: number,
     motherAtk: number,
+    gen: number,
   ): Ship | null {
     const index = this.acquireSlot()
     if (index < 0) return null
     const ship = this.ships[index]
     if (!ship) return null
 
-    const hp = childHp(motherHp)
+    const hp = childHp(motherHp, gen)
 
     ship.id = index
     ship.alive = true
     ship.owner = owner
     ship.typeId = 'drone'
     ship.tier = tier
-    ship.gen = 1
+    ship.gen = gen
     ship.x = x
     ship.y = y
     ship.vx = 0
     ship.vy = 0
     ship.hp = hp
     ship.maxHp = hp
-    ship.atk = childAtk(motherAtk)
+    ship.atk = childAtk(motherAtk, gen)
     ship.atkCd = 1
     ship.atkTimer = this.rng.range(0, 1)
     ship.armor = 0
@@ -1799,6 +1882,7 @@ export class Battle {
     ship.firingArc = DRONE_ARC
     ship.waypointX = destination ? destination.x : x
     ship.waypointY = destination ? destination.y : y
+    this.recordSpawn(owner, 'drone', { armor: 0, range: DRONE_CHILD_RANGE })
     return ship
   }
 
@@ -2003,6 +2087,7 @@ export class Battle {
         if (!target || !target.alive) continue
         if (target.shield > 0) {
           target.shield -= 1
+          this.telemetryOf(target.owner).shieldAbsorbed += 1
         } else {
           // 歼击机破甲：对重甲目标额外 50%
           const flank = hit.typeId === 'striker' && target.armor >= 2 ? 1.5 : 1
@@ -2010,6 +2095,8 @@ export class Battle {
           const effectiveArmor = target.armor * (1 - (attacker?.pierce ?? 0))
           const damage = Math.max(1, Math.round(hit.damage * flank * crit * armorMultiplier(effectiveArmor)))
           target.hp -= damage
+          const dealt = this.telemetryOf(hit.owner)
+          dealt.damage[hit.typeId] = (dealt.damage[hit.typeId] ?? 0) + damage
           // 减速：命中后目标一段时间内移速下降
           if (attacker && attacker.slow > 0) {
             target.slowUntil = Math.max(target.slowUntil, this.time + 1.5)
@@ -2032,6 +2119,7 @@ export class Battle {
         // 瘫痪：命中后冻结敌方产能
         if (attacker && attacker.disable > 0 && planet.owner !== hit.owner) {
           planet.frozenUntil = Math.min(this.time + 6, Math.max(planet.frozenUntil, this.time + attacker.disable))
+          this.telemetryOf(hit.owner).disables += 1
         }
       }
       this.events.push({ kind: 'hit', x: hit.x, y: hit.y, owner: hit.owner })
@@ -2051,9 +2139,13 @@ export class Battle {
       if (dx * dx + dy * dy > radiusSq) continue
       if (other.shield > 0) {
         other.shield -= 1
+        this.telemetryOf(other.owner).shieldAbsorbed += 1
         continue
       }
-      other.hp -= Math.max(1, Math.round(damage * armorMultiplier(other.armor)))
+      const splashDamage = Math.max(1, Math.round(damage * armorMultiplier(other.armor)))
+      other.hp -= splashDamage
+      const dealt = this.telemetryOf(hit.owner)
+      dealt.damage[hit.typeId] = (dealt.damage[hit.typeId] ?? 0) + splashDamage
       if (other.hp <= 0) this.killShip(other, hit.dist)
     }
   }
@@ -2284,6 +2376,7 @@ export class Battle {
       owner === OWNER.player
         ? resolveStats(typeId, tier, this.mods)
         : resolveStats(typeId, tier, this.enemyMods)
+    this.recordSpawn(owner, typeId, stats)
     // 资源星加成只对当前拥有者生效，且全军统一生效
     const bonus = this.resourceBonus(owner)
     const hp = Math.max(1, Math.round(stats.hp * (1 + bonus.hp) * FP))
@@ -2384,6 +2477,7 @@ export class Battle {
           0,
           Math.round(FP * 0.7),
           Math.round(FP * 0.4),
+          1,
           zone,
         )
         if (child) {
@@ -2428,7 +2522,18 @@ export class Battle {
       const cy = y + Math.sin(angle) * 6
 
       if (zone) {
-        const child = this.spawnChild(owner, tier, cx, cy, origin, splitLeft, motherHp, motherAtk, zone)
+        const child = this.spawnChild(
+          owner,
+          tier,
+          cx,
+          cy,
+          origin,
+          splitLeft,
+          motherHp,
+          motherAtk,
+          mother.gen + 1,
+          zone,
+        )
         if (!child) break
         zone.occupancy[owner] = (zone.occupancy[owner] ?? 0) + 1
         zone.ships.push(child.id)
@@ -2444,6 +2549,7 @@ export class Battle {
           splitLeft,
           motherHp,
           motherAtk,
+          mother.gen + 1,
         )
         if (!child) break
         const lane =
@@ -2475,6 +2581,26 @@ export class Battle {
       if (queueIndex >= 0) zone.incoming.splice(queueIndex, 1)
     }
     ship.zoneId = -1
+  }
+}
+
+function emptyTelemetry(): OwnerBattleTelemetry {
+  return {
+    spawns: {},
+    damage: {},
+    shieldAbsorbed: 0,
+    armoredSpawns: 0,
+    longRangeSpawns: 0,
+    disables: 0,
+    peakActive: 0,
+  }
+}
+
+function cloneTelemetry(data: OwnerBattleTelemetry): OwnerBattleTelemetry {
+  return {
+    ...data,
+    spawns: { ...data.spawns },
+    damage: { ...data.damage },
   }
 }
 

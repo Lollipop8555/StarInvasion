@@ -121,7 +121,9 @@ export function resolveStats(
     crit: critBonus,
     shield: Math.round(shieldBonus),
     prod: def.prodMul * (1 + prodBonus),
-    splitGen: Math.round(splitBonus),
+    // 分裂代数：软上限之后再封顶 +2（一级蜂群最多 8 架/母体）。
+  // 这是分裂链深度上限，不是人口上限；堆再多分裂道具也不会回到 16 架。
+  splitGen: Math.min(2, Math.round(splitBonus)),
     pierce: Math.min(0.9, pierceBonus),
     splash: Math.min(0.9, splashBonus),
     slow: Math.min(0.85, slowBonus),

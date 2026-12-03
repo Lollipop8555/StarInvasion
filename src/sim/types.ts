@@ -187,3 +187,29 @@ export type GameEvent =
   | { kind: 'laneRemoved'; laneId: number }
   | { kind: 'won' }
   | { kind: 'lost' }
+
+/**
+ * 单方战斗遥测：只记录“战场上看得见的东西”，
+ * 不读取玩家的商店/道具列表，供红方做跨场评估。
+ */
+export interface OwnerBattleTelemetry {
+  /** 各机型实际出场的舰数（子体按 drone 计） */
+  spawns: Partial<Record<UnitTypeId, number>>
+  /** 各机型实际打出的伤害 */
+  damage: Partial<Record<UnitTypeId, number>>
+  /** 被护盾挡掉的命中次数 */
+  shieldAbsorbed: number
+  /** 出场时护甲 ≥ 2 的舰数 */
+  armoredSpawns: number
+  /** 出场时射程 ≥ 40 的舰数 */
+  longRangeSpawns: number
+  /** 冻结敌方产能的次数 */
+  disables: number
+  /** 同屏存活峰值 */
+  peakActive: number
+}
+
+export interface BattleTelemetry {
+  player: OwnerBattleTelemetry
+  enemy: OwnerBattleTelemetry
+}

@@ -57,6 +57,17 @@ describe('道具 → 属性解析', () => {
     expect(resolveStats('striker', 1, mods).splitGen).toBe(0)
   })
 
+  it('分裂代数收益递减并封顶 +2，堆道具不会回到 16 架', () => {
+    const one = resolveStats('drone', 1, accumulate([{ id: 'hive-catalyst', count: 1 }]))
+    const two = resolveStats('drone', 1, accumulate([{ id: 'hive-catalyst', count: 2 }]))
+    const four = resolveStats('drone', 1, accumulate([{ id: 'hive-catalyst', count: 4 }]))
+    const twelve = resolveStats('drone', 1, accumulate([{ id: 'hive-catalyst', count: 12 }]))
+    expect(one.splitGen).toBe(1)
+    expect(two.splitGen).toBe(1)
+    expect(four.splitGen).toBe(2)
+    expect(twelve.splitGen).toBe(2)
+  })
+
   it('护盾是平坦值，所有机型同样生效', () => {
     const mods = accumulate([{ id: 'shield-cap', count: 1 }])
     expect(resolveStats('guard', 1, mods).shield).toBe(1)

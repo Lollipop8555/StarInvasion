@@ -47,7 +47,9 @@ export const SOFT_CAPS: Record<StatKey, number> = {
   crit: 0.75,
   armor: 999,
   shield: 999,
-  splitGen: 2,
+  // 分裂代数：第 1 件接近满收益，第 2 件开始快速递减。
+  // 分裂数量是指数级的，软上限必须压得足够低，否则叠 3~4 件就回到 16 架/母体。
+  splitGen: 0.5,
   pierce: 0.8,
   splash: 0.8,
   slow: 0.6,

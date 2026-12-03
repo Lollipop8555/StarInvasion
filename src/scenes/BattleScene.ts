@@ -19,7 +19,7 @@ import { Battle } from '../sim/battle'
 import { distance } from '../sim/math'
 import { garrisonCount, unitHp } from '../sim/planet'
 import { accumulate } from '../sim/resolve'
-import { enemyTiers, runEnemyTurn } from '../run/enemy'
+import { enemyTiers, ingestBattleReport, runEnemyTurn } from '../run/enemy'
 import type { Planet } from '../sim/types'
 import { OWNER } from '../sim/types'
 import { clearRun, loadRun, newRun, saveRun } from '../store'
@@ -543,6 +543,11 @@ export class BattleScene extends Phaser.Scene {
 
     if (this.galaxyMode) {
       applyBattleResult(run.galaxy, this.localToGalaxy, this.battle.planets)
+
+      // 红方只读取本场“战场上看得见”的遥测，做跨场评估；换星图时随 EnemyState 一起重置
+      if (run.enemy) {
+        ingestBattleReport(run.enemy, this.battle.telemetry(), this.battle.status === 'won')
+      }
 
       if (this.battle.status === 'won') {
         const captured = this.battle.planets.filter((planet) => planet.owner === OWNER.player).length

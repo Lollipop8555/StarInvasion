@@ -9,7 +9,7 @@ import {
 } from './game/galaxy'
 import type { ShopOffer } from './run/shop'
 import type { EnemyState } from './run/enemy'
-import { applyEnemyTypes, createEnemyState, enemyStarterFor } from './run/enemy'
+import { applyEnemyTypes, createEmptyIntel, createEnemyState, enemyStarterFor } from './run/enemy'
 import { unitHp } from './sim/planet'
 import { Rng } from './sim/rng'
 import { OWNER } from './sim/types'
@@ -168,6 +168,8 @@ export function loadRun(): RunState | null {
         }))
       }
     }
+    // 跨场评估只在当前星图内有效；旧档没有就补空表
+    if (!parsed.enemy.intel) parsed.enemy.intel = createEmptyIntel()
     // 旧存档没有“默认生产阶数/是否手动指定”字段：补默认值，交给开战时的第一张卡规则
     for (const planet of parsed.galaxy.planets) {
       if (typeof planet.activeTier !== 'number') planet.activeTier = 1

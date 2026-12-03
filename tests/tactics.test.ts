@@ -117,6 +117,17 @@ describe('蜂群分裂数学', () => {
     expect(childAtk(200)).toBe(60)
   })
 
+  it('深代子体按代数乘性劣化，第一代不受影响', () => {
+    expect(childAtk(FP, 1)).toBe(CHILD_ATK_BASE)
+    expect(childAtk(FP, 2)).toBe(24)
+    expect(childAtk(FP, 3)).toBe(14)
+    expect(childAtk(FP, 4)).toBe(9)
+    expect(childHp(FP, 2)).toBe(60)
+    expect(childHp(FP, 4)).toBe(43)
+    // 高攻母体同样按代衰减，避免高代子体保持高质量
+    expect(childAtk(200, 2)).toBe(36)
+  })
+
   it('回巢换回一个母体所需子体数 = k^阶', () => {
     expect(hiveUnitCost(1)).toBe(2)
     expect(hiveUnitCost(3)).toBe(8)

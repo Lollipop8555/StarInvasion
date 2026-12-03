@@ -13,6 +13,7 @@ import {
   enemyArchetype,
   enemyStarterFor,
   enemyTiers,
+  ingestBattleReport,
   runEnemyTurn,
 } from '../src/run/enemy'
 import { createRoster, MAX_SLOTS, MAX_TIER } from '../src/run/roster'
@@ -96,6 +97,41 @@ describe('红方军工体系', () => {
     expect(a.galaxy.planets.map((planet) => planet.activeType)).toEqual(
       b.galaxy.planets.map((planet) => planet.activeType),
     )
+  })
+
+  it('跨场评估只读战场遥测，按场累积；新星图从空表开始', () => {
+    const enemy = createEnemyState('guard')
+    const telemetry = {
+      player: {
+        spawns: { drone: 40, guard: 10 },
+        damage: { drone: 500 },
+        shieldAbsorbed: 20,
+        armoredSpawns: 5,
+        longRangeSpawns: 2,
+        disables: 0,
+        peakActive: 180,
+      },
+      enemy: {
+        spawns: {},
+        damage: {},
+        shieldAbsorbed: 0,
+        armoredSpawns: 0,
+        longRangeSpawns: 0,
+        disables: 0,
+        peakActive: 0,
+      },
+    }
+    ingestBattleReport(enemy, telemetry, true)
+    const first = enemy.intel.threat.swarm ?? 0
+    expect(first).toBeGreaterThan(0)
+    expect(enemy.intel.lastOutcome).toBe('lost')
+
+    ingestBattleReport(enemy, telemetry, true)
+    expect(enemy.intel.threat.swarm ?? 0).toBeGreaterThan(first)
+    expect(enemy.intel.threat.swarm ?? 0).toBeLessThanOrEqual(0.8)
+
+    // 换星图 = 新建 EnemyState，评估记录清空
+    expect(createEnemyState('guard').intel.threat).toEqual({})
   })
 
   it('阶数汇总按机型取最高阶', () => {

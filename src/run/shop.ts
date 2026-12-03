@@ -10,6 +10,12 @@ export type ShopOffer =
   | { kind: 'unit'; typeId: UnitTypeId; tier: number; price: number; locked: boolean; sold: boolean }
   | { kind: 'item'; itemId: string; price: number; rarity: Rarity; locked: boolean; sold: boolean }
 
+/** 红方货架的软加权：只影响出现概率，不保证出装 */
+export interface StockBias {
+  item?: (itemId: string) => number
+  unit?: (typeId: UnitTypeId) => number
+}
+
 const ITEM_PRICE: Record<Rarity, number> = {
   common: 48,
   rare: 86,
@@ -65,8 +71,15 @@ function itemRarityWeight(rarity: Rarity, level: number): number {
   return 1.5
 }
 
-function pickWeightedItem(pool: readonly ItemDef[], level: number, rng: Rng): ItemDef {
-  const weights = pool.map((item) => item.weight * itemRarityWeight(item.rarity, level))
+function pickWeightedItem(
+  pool: readonly ItemDef[],
+  level: number,
+  rng: Rng,
+  bias?: (itemId: string) => number,
+): ItemDef {
+  const weights = pool.map(
+    (item) => item.weight * itemRarityWeight(item.rarity, level) * Math.max(0.01, bias?.(item.id) ?? 1),
+  )
   const total = weights.reduce((sum, weight) => sum + weight, 0)
   let roll = rng.float() * total
   for (let i = 0; i < pool.length; i++) {
@@ -77,7 +90,12 @@ function pickWeightedItem(pool: readonly ItemDef[], level: number, rng: Rng): It
 }
 
 /** 生成 4 个货架商品：固定 2 张机型卡 + 2 件道具，避免整页全是武器 */
-export function rollStock(rng: Rng, level: number, roster: Roster): ShopOffer[] {
+export function rollStock(
+  rng: Rng,
+  level: number,
+  roster: Roster,
+  bias?: StockBias,
+): ShopOffer[] {
   // 专属道具只在玩家编队里有该机型时才可能出现，避免货架被用不上的东西稀释
   const owned = new Set(roster.slots.map((slot) => slot.typeId))
   const pool = ITEMS.filter((item) => {
@@ -94,7 +112,22 @@ export function rollStock(rng: Rng, level: number, roster: Roster): ShopOffer[] 
 
   const makeUnit = (): ShopOffer => {
     // 卡阶随机：买低阶卡也是合法的，多出来的同名实例可以共存或合成
-    const typeId = UNIT_ORDER[rng.int(0, UNIT_ORDER.length)] as UnitTypeId
+    let typeId: UnitTypeId
+    if (bias?.unit) {
+      const weights = UNIT_ORDER.map((id) => Math.max(0.01, bias.unit?.(id) ?? 1))
+      const total = weights.reduce((sum, weight) => sum + weight, 0)
+      let roll = rng.float() * total
+      typeId = UNIT_ORDER[UNIT_ORDER.length - 1] as UnitTypeId
+      for (let i = 0; i < weights.length; i++) {
+        roll -= weights[i] as number
+        if (roll <= 0) {
+          typeId = UNIT_ORDER[i] as UnitTypeId
+          break
+        }
+      }
+    } else {
+      typeId = UNIT_ORDER[rng.int(0, UNIT_ORDER.length)] as UnitTypeId
+    }
     const tier = rollCardTier(level, rng)
     return {
       kind: 'unit',
@@ -110,7 +143,7 @@ export function rollStock(rng: Rng, level: number, roster: Roster): ShopOffer[] 
   const items: ShopOffer[] = []
   const itemPool = [...pool]
   for (let i = 0; i < 2 && itemPool.length > 0; i++) {
-    const item = pickWeightedItem(itemPool, level, rng)
+    const item = pickWeightedItem(itemPool, level, rng, bias?.item)
     itemPool.splice(itemPool.indexOf(item), 1)
     items.push({
       kind: 'item',
